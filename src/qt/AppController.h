@@ -4,6 +4,7 @@
 #endif
 #include "InputState.h"
 #include "Runtime.h"
+#include "SaveStore.h"
 #include <QByteArray>
 #include <QElapsedTimer>
 #include <QJsonArray>
@@ -218,6 +219,17 @@ class AppController : public QObject {
     void releaseRemoteKeys(quint32 mask);
     /** Device-protocol keys still down. */
     quint32 remoteKeys() const;
+    /**
+     * Queue typed characters for the running cartridge's prg32_read_key(), all of them or none.
+     * @param keys PRG32 key values; the caller has already checked that each can be typed.
+     * @param pending receives the keys waiting afterwards.
+     * @return false, with nothing queued, when the 32-key queue has too little room.
+     */
+    bool typeKeys(const std::vector<uint16_t>& keys, size_t& pending);
+    /** The cartridge saves of every application (save ABI 1.9), persisted under PRG32Saves/. */
+    prg32::SaveStore& saves() {
+        return saves_;
+    }
     /** Stored cartridge slots, cart0 to cart7, matching the firmware's partition table. */
     static constexpr int CartridgeSlotCount = 8;
     /** Select the player layout independently from the physical window orientation. */
@@ -273,9 +285,22 @@ class AppController : public QObject {
     std::unique_ptr<QtMultiplayerService> multiplayer_;
     /** Firmware button bits 0 to 10. */
     static constexpr int RemoteKeyBits = 11;
+    /**
+     * Release remote keys whose hold has passed and that two frame reads have returned (the firmware's
+     * remote key table), so a press is never lost between two frames.
+     */
     void releaseExpiredRemoteKeys();
+    /** Count one frame's read of the remote keys that are down. */
+    void noteRemoteKeysRead();
     QElapsedTimer remoteKeyClock_;
     std::array<qint64, RemoteKeyBits> remoteKeyDeadlines_{};
+    /** Frame reads that returned each remote key since it went down. */
+    std::array<int, RemoteKeyBits> remoteKeyReads_{};
+    /** Directory of the persisted `.prg32sav` containers. */
+    QString savesPath() const;
+    /** Read every persisted save into saves_ and install the file persistence. */
+    void loadSaves();
+    prg32::SaveStore saves_;
     prg32::RGBState led_{};
     bool running_ = false, paused_ = false, performanceAvailable_ = false;
     bool fullScreen_ = false;

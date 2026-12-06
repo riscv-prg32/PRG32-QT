@@ -6,15 +6,34 @@ PRG32-QT targets portable ABI-table PRG32 cartridges and follows the public PRG3
 
 - PRG2 package ABI major 1.
 - RISC-V RV32IMAC guest code, including RV32A word atomics and compressed instructions.
-- PRG32 ABI 1.8, current hash `0x71b93e23`.
-- Compatible hashes `0x006427c2`, `0x6be6e8d0`, `0x260f6136`, and `0xb3845925`.
-- 144-entry ABI table. Calls #140 to #143 read the left stick of a macOS game controller (GameController or USB
+- PRG32 ABI 1.16, current hash `0x61cd4735`.
+- Compatible hashes, in the firmware's `prg32_abi_hash.h` order: `0x006427c2`, `0x6be6e8d0`, `0x260f6136`,
+  `0xb3845925`, `0x71b93e23` (ABI 1.8), `0x37657de4` (1.9), `0x0c8e97ea` (1.10), `0xa54883e7` (1.11), `0x544d8242`
+  (1.12), `0x22f1daae` (1.13), `0xe9738f6c` (1.14), and `0x202d7587` (1.15).
+- 181-entry ABI table. Calls #140 to #143 read the left stick of a macOS game controller (GameController or USB
   HID) with the firmware's deadzone of 12; a resting stick, or no stick, derives the axes from the directions, as
   on a board without one. The other platform backends report no stick. Buttons C, D, L, and R are bits 7 to 10.
 - Provided features exactly matching the implemented public PRG32 ABI: audio, multiplayer, metrics,
-  audio-plus, tilemap, platformer, and sprites.
+  audio-plus, tilemap, platformer, sprites, saves (`1 << 9`), and read_key (`1 << 19`). The entries of
+  audio_buses, audio_schedule, audio_voices, audio_mod, audio_mix and audio_handles (#151 to #178) and of
+  read_mouse (#180) are installed so the table has the ABI 1.16 layout, but their feature bits are not set: a
+  cartridge that requires one is refused at load. If one is called anyway, it does nothing and returns 0 for
+  counts and the clock, `0xffffffff` from `prg32_audio_mod_position()`, `-1` from the calls that report a refusal,
+  and, for `prg32_read_mouse()`, a zeroed record and 0 (no mouse).
+- Saves (calls #144 to #150): the firmware's limits (slots 0 to 8, 16 KiB a save, 64 KiB stored per application,
+  64 saves and 262,112 stored bytes in all), errors, and `.prg32sav` containers. An application is named as the
+  console names it: the top-level `id` of the META block, otherwise `name:` and the header name. Each save is one
+  file under `PRG32Saves/` in the app data folder; the timestamp is 0, as on the firmware.
+- Typed keys (call #179): up to 32 characters wait, typed by the device protocol's TYPE message; keys typed before
+  a cartridge loads are dropped. PRG32-Qt's own keyboard and touch controls press buttons only and type nothing.
+- Input rules of PRG32 Phase E: the cartridge sees one input snapshot per frame, after LEFT with RIGHT and UP with
+  DOWN cancel (`prg32_input_cancel_opposing()`), and a KEY press stays down until its hold has passed and two frames
+  have read it.
 - 320×200 indexed framebuffer with a 256-entry RGB565 palette.
 - `AUD0` packaged audio.
+- Device protocol `prg32-io-1.0` on loopback port 8081 with the HELLO capabilities `upload`, `run`, `debug`,
+  `performance`, `keys`, `saves` and `type`: the firmware's upload, RUN, KEY, TYPE, SAVE_LIST, SAVE_EXPORT,
+  SAVE_IMPORT and SAVE_DELETE messages, with its replies and error texts.
 - Device HTTP API for cartridge slots, upload/select, runtime/debug metadata, screenshots, performance, memory,
   and scores.
 - DNS-SD device advertisement `_prg32._tcp.local.` with API contract `prg32-http-1`; this is distinct from the

@@ -270,9 +270,11 @@ static void testAnalogStick() {
     assert(guestWord(runtime, Results + 8) == 0);
     assert(guestWord(runtime, Results + 12) == uint32_t(-1));
     assert(guestWord(runtime, RawX) == 2048);
-    // ABI #3 input_read_menu() keeps only PRG32_INPUT_BUTTONS_MASK.
-    assert(runtime.frame(0xfffu, e));
-    assert(guestWord(runtime, Results + 16) == 0x7ffu);
+    // ABI #3 input_read_menu() keeps only PRG32_INPUT_BUTTONS_MASK. RIGHT and DOWN are left out, because
+    // with LEFT and UP they would cancel (prg32_input_cancel_opposing()).
+    constexpr uint32_t WithoutRightAndDown = 0xfffu & ~((1u << 1) | (1u << 3));
+    assert(runtime.frame(WithoutRightAndDown, e));
+    assert(guestWord(runtime, Results + 16) == (WithoutRightAndDown & 0x7ffu));
 }
 // prg32_cart.c refuses a v2 header whose ABI hash is not one of the compatible hashes, 0 included.
 static void testAbiHashZeroRefused() {
@@ -449,6 +451,212 @@ static void testFirmwareAudioTrustBoundary() {
     }
 }
 #endif
+// ABI 1.16 table: the hashes of prg32_abi_hash.h, the provided features, and the input rules of Phase E.
+static void testAbi116Table() {
+    static_assert(Runtime::CurrentAbiHash == 0x61cd4735u);
+    static_assert((Runtime::ProvidedFeatures & Runtime::FeatureSaves) == (1u << 9));
+    static_assert((Runtime::ProvidedFeatures & Runtime::FeatureReadKey) == (1u << 19));
+    // audio_buses (bit 11) to audio_handles (bit 18) and read_mouse (bit 20) are not provided.
+    constexpr uint32_t NotProvided =
+        (1u << 11) | (1u << 12) | (1u << 13) | (1u << 14) | (1u << 17) | (1u << 18) | (1u << 20);
+    static_assert((Runtime::ProvidedFeatures & NotProvided) == 0);
+    for (const uint32_t hash : {0x006427c2u,
+                                0x6be6e8d0u,
+                                0x260f6136u,
+                                0xb3845925u,
+                                0x71b93e23u,
+                                0x37657de4u,
+                                0x0c8e97eau,
+                                0xa54883e7u,
+                                0x544d8242u,
+                                0x22f1daaeu,
+                                0xe9738f6cu,
+                                0x202d7587u,
+                                0x61cd4735u})
+        assert(Runtime::abiHashCompatible(hash));
+    assert(!Runtime::abiHashCompatible(0));
+    constexpr uint32_t Left = 1u << 0, Right = 1u << 1, Up = 1u << 2, Down = 1u << 3, A = 1u << 4;
+    assert(Runtime::cancelOpposing(Left | Right) == 0);
+    assert(Runtime::cancelOpposing(Up | Down | A) == A);
+    assert(Runtime::cancelOpposing(Left | Up) == (Left | Up));
+    assert(Runtime::cancelOpposing(Left | Right | Up) == Up);
+    // A cartridge reads the register after the rule: LEFT+RIGHT is neither, in ABI #1 and #140.
+    constexpr uint32_t Results = TestLoadAddress + 0x900u;
+    Runtime runtime;
+    runTestCartridge(
+        runtime,
+        [](TestCode&) {},
+        [&](TestCode& c) {
+            c.call(1);
+            c.keepResult(Results);
+            c.call(140);
+            c.keepResult(Results + 4);
+        });
+    std::string e;
+    assert(runtime.frame(Left | Right | A, e));
+    assert(guestWord(runtime, Results) == A);
+    assert(guestWord(runtime, Results + 4) == 0);
+}
+// prg32_read_key() (#179): typed keys are queued whole or refused, read oldest first, dropped at load.
+static void testReadKey() {
+    constexpr uint32_t Results = TestLoadAddress + 0x900u;
+    constexpr uint32_t MouseRecord = Results + 0x20u;
+    constexpr uint16_t Enter = 10;
+    Runtime runtime;
+    const auto load = [&] {
+        runTestCartridge(
+            runtime,
+            [](TestCode&) {},
+            [&](TestCode& c) {
+                for (uint32_t read = 0; read < 4; ++read) {
+                    c.call(179);
+                    c.keepResult(Results + read * 4);
+                }
+                c.call(180, {MouseRecord});
+                c.keepResult(Results + 16);
+            });
+    };
+    size_t pending = 0;
+    assert(runtime.typeKeys({'x'}, pending) && pending == 1);
+    load();
+    assert(runtime.typedKeysPending() == 0); // typed before the cartridge loaded: dropped
+    assert(runtime.typeKeys({'h', 'i', Enter}, pending) && pending == 3);
+    std::string e;
+    assert(runtime.frame(0, e));
+    assert(guestWord(runtime, Results) == 'h');
+    assert(guestWord(runtime, Results + 4) == 'i');
+    assert(guestWord(runtime, Results + 8) == Enter);
+    assert(guestWord(runtime, Results + 12) == 0);
+    // No mouse: #180 returns 0.
+    assert(guestWord(runtime, Results + 16) == 0);
+    const std::vector<uint16_t> full(Runtime::TypedKeyQueueSize, uint16_t('a'));
+    assert(runtime.typeKeys(full, pending) && pending == Runtime::TypedKeyQueueSize);
+    assert(!runtime.typeKeys({'b'}, pending) && pending == Runtime::TypedKeyQueueSize);
+}
+// The `.prg32sav` container and store rules of save ABI 1.9 (PRG32 docs/software/save_abi.md).
+static void testSaveStore() {
+    SaveStore store;
+    const std::string app = "name:abi-test";
+    const std::vector<uint8_t> payload{'P', 'R', 'G', '3', '2', '!'};
+    assert(store.write(app, 2, 7, payload) == 0);
+    const std::vector<uint8_t>* container = store.container(app, 2);
+    assert(container && container->size() == SaveStore::HeaderSize + payload.size());
+    // The same bytes prg32.save.prg32sav.pack() gives for this save (sequence 1).
+    const uint32_t crcField = uint32_t((*container)[16]) | uint32_t((*container)[17]) << 8 |
+                              uint32_t((*container)[18]) << 16 | uint32_t((*container)[19]) << 24;
+    assert(crcField == 0x2b77a2dfu);
+    assert(crc32(*container) == 0xfa085edfu);
+    assert(!SaveStore::checkHeader(*container));
+    // Import keeps app, slot, schema and payload; the store gives its own sequence.
+    SaveStore copy;
+    assert(copy.write("other", 0, 1, payload) == 0);
+    SaveEntry stored;
+    const char* reason = nullptr;
+    assert(copy.import(*container, stored, reason) == 0 && !reason);
+    assert(stored.app == app && stored.slot == 2 && stored.schema == 7 && stored.sequence == 2);
+    std::vector<uint8_t> damaged = *container;
+    damaged.back() ^= 1u;
+    assert(copy.import(damaged, stored, reason) == SaveErrorInvalid);
+    assert(std::string(reason) == "save CRC mismatch");
+    damaged = *container;
+    damaged[20] = 1; // flags
+    assert(std::string(SaveStore::checkHeader(damaged)) == "save flags are not zero");
+    // Restore keeps the newest sequence and continues after it.
+    SaveStore restored;
+    assert(!restored.restore(*container));
+    assert(restored.write(app, 3, 0, {}) == 0);
+    assert(restored.entry(app, 3)->sequence == 2);
+    // Quota: three full saves (3 x 16496 stored bytes) fit in 64 KiB, a fourth does not.
+    const std::vector<uint8_t> big(SaveStore::MaxSize, 0x5a);
+    SaveStore quota;
+    for (uint32_t slot = 0; slot < 3; ++slot)
+        assert(quota.write(app, slot, 0, big) == 0);
+    assert(quota.write(app, 3, 0, big) == SaveErrorQuota);
+    assert(quota.write(app, 0, 0, big) == 0); // replacing a save counts its old size out
+    assert(quota.write(app, 9, 0, payload) == SaveErrorInvalid);
+    assert(quota.remove(app, 1) == 1 && quota.remove(app, 1) == 0);
+    // A refused persistence keeps the previous save.
+    quota.setPersist([](const std::string&, uint32_t, const std::vector<uint8_t>*) { return false; });
+    assert(quota.write(app, 0, 1, payload) == SaveErrorIo);
+    assert(quota.entry(app, 0)->size == SaveStore::MaxSize);
+    // The META scanner takes the top-level "id" only, as meta_json_id() does.
+    const auto id = [](const char* text) {
+        return SaveStore::metaJsonId(
+            std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(text), strlen(text)));
+    };
+    assert(id(R"({"authors":[{"id":"no"}],"id":"org.example.game"})") ==
+           std::optional<std::string>("org.example.game"));
+    assert(!id(R"({"authors":{"id":"no"}})"));
+    assert(!id(R"({"id":"a\"b"})"));
+    assert(!id(R"({"id":7})"));
+}
+// The save calls #144-#150 name the application from the cartridge header and use the store.
+static void testSaveCalls() {
+    constexpr uint32_t Results = TestLoadAddress + 0x900u;
+    constexpr uint32_t Buffer = Results + 0x40u, Info = Results + 0x60u, Caps = Results + 0x80u;
+    constexpr uint32_t PayloadBytes = 8;
+    SaveStore store;
+    Runtime runtime;
+    // Without a store, the calls report PRG32_SAVE_ERR_UNAVAILABLE.
+    runTestCartridge(runtime, [&](TestCode& c) {
+        c.call(144, {0, 1, TestLoadAddress, PayloadBytes});
+        c.keepResult(Results);
+    });
+    assert(guestWord(runtime, Results) == uint32_t(SaveErrorUnavailable));
+    runtime.setSaveStore(&store);
+    runTestCartridge(
+        runtime,
+        [&](TestCode& c) {
+            // Save the first 8 code bytes as slot 1, schema 5.
+            c.call(144, {1, 5, TestLoadAddress, PayloadBytes});
+            c.keepResult(Results);
+        },
+        [&](TestCode& c) {
+            c.call(146, {1});
+            c.keepResult(Results + 4);
+            c.call(147, {1});
+            c.keepResult(Results + 8);
+            c.call(145, {1, Buffer, PayloadBytes - 1});
+            c.keepResult(Results + 12);
+            c.call(145, {1, Buffer, PayloadBytes});
+            c.keepResult(Results + 16);
+            c.call(149, {1, Info});
+            c.keepResult(Results + 20);
+            c.call(150, {Caps});
+            c.keepResult(Results + 24);
+            c.call(148, {1});
+            c.keepResult(Results + 28);
+            c.call(146, {1});
+            c.keepResult(Results + 32);
+            c.call(147, {9});
+            c.keepResult(Results + 36);
+        });
+    assert(runtime.applicationId() == "name:abi-test");
+    assert(guestWord(runtime, Results) == 0);
+    const auto saved = store.entry("name:abi-test", 1);
+    assert(saved && saved->size == PayloadBytes && saved->schema == 5);
+    std::string e;
+    assert(runtime.frame(0, e));
+    assert(guestWord(runtime, Results + 4) == 1);
+    assert(guestWord(runtime, Results + 8) == PayloadBytes);
+    assert(guestWord(runtime, Results + 12) == uint32_t(SaveErrorTooSmall));
+    assert(guestWord(runtime, Results + 16) == PayloadBytes);
+    assert(guestWord(runtime, Buffer) == guestWord(runtime, TestLoadAddress));
+    assert(guestWord(runtime, Buffer + 4) == guestWord(runtime, TestLoadAddress + 4));
+    assert(guestWord(runtime, Results + 20) == 0);
+    assert(guestWord(runtime, Info) == PayloadBytes);
+    assert(guestWord(runtime, Info + 4) == 5);
+    assert(guestWord(runtime, Info + 8) == saved->sequence);
+    assert(guestWord(runtime, Results + 24) == 0);
+    assert(guestWord(runtime, Caps) == SaveStore::SlotCount);
+    assert(guestWord(runtime, Caps + 4) == SaveStore::MaxSize);
+    assert(guestWord(runtime, Caps + 8) == SaveStore::AppQuota);
+    assert(guestWord(runtime, Caps + 12) == SaveStore::storedSize(PayloadBytes));
+    assert(guestWord(runtime, Results + 28) == 0);
+    assert(guestWord(runtime, Results + 32) == 0);
+    assert(guestWord(runtime, Results + 36) == uint32_t(SaveErrorInvalid));
+    assert(!store.entry("name:abi-test", 1));
+}
 int main() {
 #ifdef PRG32QT_FIRMWARE_AUDIO
     testFirmwareAudioTrustBoundary();
@@ -456,6 +664,10 @@ int main() {
     testAbi18Calls();
     testAnalogStick();
     testAbiHashZeroRefused();
+    testAbi116Table();
+    testReadKey();
+    testSaveStore();
+    testSaveCalls();
     VirtualClock virtualClock;
     virtualClock.addCycles(160'000'000);
     assert(virtualClock.nanoseconds() == 1'000'000'000);
@@ -481,7 +693,8 @@ int main() {
     static_assert(prg32qt::input::D == 256);
     static_assert(prg32qt::input::L == 512);
     static_assert(prg32qt::input::R == 1024);
-    static_assert(Runtime::AbiFunctionCount == 144);
+    static_assert(Runtime::AbiFunctionCount == 181);
+    static_assert(Runtime::AbiMinorVersion == 16);
     static_assert((Runtime::ProvidedFeatures & Runtime::FeatureMultiplayer) != 0);
     static_assert(sizeof(MultiplayerPeer) == 24);
     InputState input;

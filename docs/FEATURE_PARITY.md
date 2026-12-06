@@ -6,7 +6,12 @@ The public PRG32 ABI is the compatibility baseline for this checklist. A feature
 |---|---|
 | PRG2 header, bounds, entry-point and CRC validation | `src/core/Cartridge.*` |
 | ABI-table portability/import validation | `Cartridge`, `Runtime` |
-| ABI 1.8 / 144 host calls / compatible hashes | `Runtime` |
+| ABI 1.16 / 181 host calls / compatible hashes back to 1.5 | `Runtime` |
+| Save ABI 1.9 calls, `.prg32sav` containers, application identity | `SaveStore`, `Runtime`, `AppController` |
+| Typed keys, `prg32_read_key()` (ABI 1.16) | `Runtime`, TYPE in `IoProtocolServer` |
+| Input rules: one snapshot per frame, opposing directions cancel, remote keys read twice | `Runtime`, `AppController` |
+| Device protocol KEY, TYPE and save messages | `IoProtocolServer` |
+| Audio calls of ABI 1.10 to 1.15 and `prg32_read_mouse()` | installed, features not advertised |
 | RV32I/M/A/C guest execution | `Rv32Cpu` |
 | Counter CSR reads used by optimized code | `Rv32Cpu` |
 | 320×200 indexed framebuffer + RGB565 palette | `Framebuffer` |

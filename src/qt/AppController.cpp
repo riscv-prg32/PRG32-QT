@@ -52,6 +52,8 @@ AppController::AppController(QObject* p)
     rt_.setAudioSink(audio_.get());
 #endif
     rt_.setMultiplayerService(multiplayer_.get());
+    loadSaves();
+    rt_.setSaveStore(&saves_);
     connect(multiplayer_.get(),
             &QtMultiplayerService::currentServerChanged,
             this,
@@ -139,6 +141,9 @@ AppController::AppController(QObject* p)
         }
         if (!frameComplete)
             return;
+        // This frame read its input once; a remote key held long enough can now be released.
+        noteRemoteKeysRead();
+        releaseExpiredRemoteKeys();
 #ifdef PRG32QT_FIRMWARE_AUDIO
         firmwareAudio_.frameDone(); // a frame ran (or was stepped through): its audio
         audio_->pushFirmwarePcm(firmwareAudio_.take());
@@ -208,6 +213,12 @@ QString AppController::multiplayerCurrentServer() const {
     return multiplayer_->currentServerIsLocal() ? QStringLiteral("LOCAL (%1)").arg(url) : url;
 }
 void AppController::pressRemoteKeys(quint32 mask, int holdMs) {
+    // A key not yet down starts a new press, which two frame reads must return before it is released.
+    const quint32 newlyDown = mask & ~input_.value(InputState::Remote);
+    for (int bit = 0; bit < RemoteKeyBits; ++bit) {
+        if (newlyDown & (1u << bit))
+            remoteKeyReads_[bit] = 0;
+    }
     input_.set(InputState::Remote, mask, true);
     // Every press ends by itself, so a host that disappears cannot leave a key stuck. A longer press
     // of the same key replaces the earlier deadline, as in the firmware's remote key table.
@@ -228,10 +239,60 @@ quint32 AppController::remoteKeys() const {
 }
 void AppController::releaseExpiredRemoteKeys() {
     const qint64 now = remoteKeyClock_.elapsed();
+    // PRG32_INPUT_HOLD_MIN_READS in prg32_input_hold_read(): a key stays down until two reads returned it.
+    constexpr int MinimumReads = 2;
     for (int bit = 0; bit < RemoteKeyBits; ++bit) {
-        if (remoteKeyDeadlines_[bit] <= now)
-            input_.set(InputState::Remote, 1u << bit, false);
+        const quint32 key = 1u << bit;
+        if (!(input_.value(InputState::Remote) & key))
+            continue;
+        if (remoteKeyDeadlines_[bit] <= now && remoteKeyReads_[bit] >= MinimumReads)
+            input_.set(InputState::Remote, key, false);
     }
+}
+void AppController::noteRemoteKeysRead() {
+    const quint32 down = input_.value(InputState::Remote);
+    for (int bit = 0; bit < RemoteKeyBits; ++bit) {
+        if (down & (1u << bit))
+            ++remoteKeyReads_[bit];
+    }
+}
+bool AppController::typeKeys(const std::vector<uint16_t>& keys, size_t& pending) {
+    return rt_.typeKeys(keys, pending);
+}
+QString AppController::savesPath() const {
+    QString root = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
+    return QDir(root).filePath(QStringLiteral("PRG32Saves"));
+}
+void AppController::loadSaves() {
+    const QDir directory(savesPath());
+    const QStringList files = directory.entryList({QStringLiteral("*.prg32sav")}, QDir::Files, QDir::Name);
+    for (const QString& name : files) {
+        QFile file(directory.filePath(name));
+        if (!file.open(QIODevice::ReadOnly))
+            continue;
+        const QByteArray bytes = file.read(prg32::SaveStore::HeaderSize + prg32::SaveStore::MaxSize + 1);
+        const auto* data = reinterpret_cast<const uint8_t*>(bytes.constData());
+        // A damaged file is skipped, as the firmware skips a container whose CRC fails.
+        if (const char* reason = saves_.restore(std::span<const uint8_t>(data, size_t(bytes.size()))))
+            qWarning("PRG32 save %s ignored: %s", qPrintable(name), reason);
+    }
+    // One file per save, named from the identity in hexadecimal so any printable identity is a safe name.
+    saves_.setPersist([this](const std::string& app, uint32_t slot, const std::vector<uint8_t>* container) {
+        const QString name = QStringLiteral("%1-%2.prg32sav")
+                                 .arg(QString::fromLatin1(QByteArray::fromStdString(app).toHex()))
+                                 .arg(slot);
+        QDir directory(savesPath());
+        if (!container)
+            return !directory.exists(name) || directory.remove(name);
+        if (!directory.mkpath(QStringLiteral(".")))
+            return false;
+        QSaveFile file(directory.filePath(name));
+        if (!file.open(QIODevice::WriteOnly))
+            return false;
+        const auto bytes =
+            QByteArray(reinterpret_cast<const char*>(container->data()), qsizetype(container->size()));
+        return file.write(bytes) == bytes.size() && file.commit();
+    });
 }
 void AppController::setPreferredOrientation(const QString& orientation) {
     if (orientation != "auto" && orientation != "portrait" && orientation != "landscape")

@@ -9,7 +9,10 @@ Supported host targets are **Windows, Linux, Raspberry Pi OS/Raspbian, macOS, iO
 - PRG2 validation, CRC, ABI/import-model and feature checks.
 - RV32IMAC guest execution including compressed instructions, atomics and counters used by portable cartridges.
 - Three persistent performance profiles: Accurate ESP32-C6 timing by default, 30 FPS Optimal, and Unlimited.
-- PRG32 ABI 1.8 (`0x71b93e23`) plus documented compatible hashes.
+- PRG32 ABI 1.16 (`0x61cd4735`, 181 entries) plus the documented compatible hashes back to ABI 1.5. Cartridge
+  saves (ABI 1.9, kept per application in app data) and typed keys (`prg32_read_key()`, ABI 1.16) are provided;
+  the audio calls of ABI 1.10 to 1.15 and the mouse are installed but not advertised, so cartridges that require
+  them are refused.
 - 320x200 indexed/RGB565 rendering, primitives, text, tiles, playfields, parallax, platform helpers, RGB565/indexed/bitplane sprites and animation.
 - The PRG32 firmware's audio engine (8 voices, ADSR, synth and filter, AUD0 samples and tracks, stereo), played through Qt Multimedia.
 - Safe-area-aware touch controls on mobile; keyboard plus hot-plug game controller support on desktop; controller-first, game-only fullscreen presentation on TV.
@@ -23,7 +26,8 @@ Supported host targets are **Windows, Linux, Raspberry Pi OS/Raspbian, macOS, iO
 - Headless regression fixtures included for compatibility testing and live whole-Store certification tooling.
 - Bonjour/mDNS advertisement of the HTTP device API for SDK deployment, execution, and debugging workflows.
 - Loopback-only `prg32-io-1.0` uploads on port 8081, including an automatic
-  name/slot/progress screen and offline run, debug, and performance workflows.
+  name/slot/progress screen and offline run, debug, and performance workflows, plus the firmware's KEY, TYPE and
+  save messages, so PRG32's `input-trace` gives the firmware targets' trace against PRG32-Qt.
 - Optional desktop debugger with highlighted RV32IMAC assembly, registers, guest-memory monitor, and
   pause/instruction-step/resume controls; the controls are also available to SDK/Python clients over HTTP.
 
