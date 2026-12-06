@@ -1,7 +1,8 @@
 #pragma once
 // The PRG32 firmware's own audio engine (components/prg32_audio of the PRG32 SDK), driven by
 // a Runtime's host calls, so PRG32-QT renders exactly what the console mixes: 8 voices, the
-// SID-like synth and its filter, ADSR envelopes, samples, the tracker and the stereo mix.
+// SID-like synth and its filter, ADSR envelopes, 8- and 16-bit samples, the tracker, the MOD
+// player, music and SFX buses, scheduled calls, voice handles, and the stereo mix.
 // Built when PRG32QT_FIRMWARE_AUDIO is ON (CMake option; CMake fetches the pinned SDK sources
 // unless PRG32_SDK_DIR names a checkout).
 #include "Runtime.h"
@@ -44,6 +45,8 @@ class FirmwareAudio {
   private:
     void before(uint32_t index);
     void after(uint32_t index);
+    /** ABI #151-#178: buses, scheduled calls, voices, MOD playback, the per-bus mix, and voice handles. */
+    void afterExtended(uint32_t index);
     void catchUp();
     Runtime* runtime_ = nullptr;
     std::vector<uint8_t> block_;

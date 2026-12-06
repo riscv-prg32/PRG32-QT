@@ -14,7 +14,7 @@ PRG32-QT is deliberately split into a Qt-free portable guest runtime and a thin 
 
 `VirtualClock` and the ESP32-C6 timing profile separate guest execution time from host wall time. In the default
 accurate mode, `cycle` is accumulated effective ESP32-C6 work, `time` is virtual nanoseconds derived from that
-clock, and `instret` remains the retired guest instruction count. Instruction classes and ABI #0-#143 local work
+clock, and `instret` remains the retired guest instruction count. Instruction classes and ABI #0-#180 local work
 receive deterministic charges. Network latency and host rendering latency never alter guest virtual time.
 
 Downloaded cartridge bytes are never treated as host-native code.
@@ -26,11 +26,29 @@ returning to normal frame execution.
 
 ### Synthetic ABI
 
-The runtime installs the PRG32 ABI 1.8 table in guest-visible memory and maps 144 ABI entries to synthetic host-call addresses. Current ABI hash `0x71b93e23` and documented compatible hashes `0x006427c2`, `0x6be6e8d0`, `0x260f6136`, and `0xb3845925` are accepted.
+The runtime installs the PRG32 ABI 1.16 table (PRG32 SDK `development` `41769e3`) in guest-visible memory and maps
+181 ABI entries to synthetic host-call addresses. Current ABI hash `0x61cd4735` and the documented compatible hashes
+`0x006427c2`, `0x6be6e8d0`, `0x260f6136`, `0xb3845925`, `0x71b93e23`, `0x37657de4`, `0x0c8e97ea`, `0xa54883e7`, `0x544d8242`, `0x22f1daae`, `0xe9738f6c`, and `0x202d7587` (ABI 1.0 to 1.15) are accepted.
 
-The provided feature mask intentionally includes only implemented public PRG32 services: audio, multiplayer,
-metrics, extended audio, tile maps, platform helpers, and sprites. Wi-Fi and keyboard/text-input services keep
-safe unavailable/stub semantics and are not advertised.
+The provided feature mask includes only implemented public PRG32 services: audio, multiplayer, metrics, extended
+audio, tile maps, platform helpers, sprites, saves, `read_key`, and `read_mouse`; with the firmware audio engine
+(`PRG32QT_FIRMWARE_AUDIO`, the default) also PCM16, buses, scheduling, voices, MOD and extended MOD, long samples,
+mix modes, and voice handles. Wi-Fi and the older keyboard/text-input service keep safe unavailable/stub semantics
+and are not advertised.
+
+- Saves, ABI #144-#150 (`prg32_save_*`): `SaveStore` keeps the firmware's limits and error codes (9 slots, 16 KiB
+  per save, a 64 KiB quota per application counted in stored container bytes, 64 saves, 256 KiB less a 32-byte
+  bank header) and stores each save as the console's `.prg32sav` container (112-byte header, CRC-32 over bytes 20
+  onward and the payload) at `<AppData>/PRG32Saves/<application>/slot-<n>.prg32sav`. The application is the
+  cartridge's META `id`, or `name:` and its header name. Headless runs keep saves in memory unless `--save-dir`
+  names a folder.
+- Extended audio, ABI #151-#178: forwarded to the firmware's engine (`audio_mixer`, `audio_schedule`,
+  `audio_mod`, `audio_synth`, `audio_tracker`), rendered in 20 ms steps at 22,050 Hz. `audio.c` itself is FreeRTOS
+  code and is replaced by `audio_port.c`, as the SDK's golden audio harness does.
+- `read_key`, ABI #179: a 32-key queue filled by the player's keyboard, the device protocol's `TYPE` message, and
+  `POST /api/type`; loading a cartridge empties it.
+- `read_mouse`, ABI #180: the runtime keeps the accumulated motion and buttons, but no Qt target maps a host mouse,
+  so the call reports no mouse.
 
 ### Multiplayer
 

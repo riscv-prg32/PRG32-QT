@@ -19,6 +19,7 @@
 #include <QSysInfo>
 #include <algorithm>
 #include <cmath>
+#include <filesystem>
 AppController::AppController(QObject* p)
     : QObject(p), audio_(std::make_unique<QtAudioEngine>()),
       multiplayer_(std::make_unique<QtMultiplayerService>()) {
@@ -52,6 +53,10 @@ AppController::AppController(QObject* p)
     rt_.setAudioSink(audio_.get());
 #endif
     rt_.setMultiplayerService(multiplayer_.get());
+    // Cartridge saves (ABI #144-#150) persist per application identity, as the console's save bank does.
+    const QString saveRoot =
+        QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + "/PRG32Saves";
+    rt_.setSaveDirectory(std::filesystem::path(saveRoot.toStdString()));
     connect(multiplayer_.get(),
             &QtMultiplayerService::currentServerChanged,
             this,
@@ -701,6 +706,42 @@ void AppController::setKeyboardButton(int m, bool d) {
 }
 void AppController::clearKeyboard() {
     input_.clear(InputState::Keyboard);
+}
+void AppController::typeKey(int key, const QString& text) {
+    // Keys with no printable text map to the PRG32_KEY_* values a USB keyboard gives on the ESP32-P4.
+    uint16_t typed = 0;
+    if (key == Qt::Key_Return || key == Qt::Key_Enter)
+        typed = prg32::Runtime::KeyEnter;
+    else if (key == Qt::Key_Backspace)
+        typed = prg32::Runtime::KeyBackspace;
+    else if (key == Qt::Key_Tab)
+        typed = prg32::Runtime::KeyTab;
+    else if (key == Qt::Key_Delete)
+        typed = prg32::Runtime::KeyDelete;
+    else if (text.size() == 1) {
+        // Only ASCII can be typed (prg32_input_type_char); any other character types nothing.
+        constexpr char16_t FirstNonAscii = 0x80;
+        const char16_t character = text.at(0).unicode();
+        if (character < FirstNonAscii)
+            typed = prg32::Runtime::keyForCharacter(uint8_t(character));
+    }
+    if (typed != 0 && rt_.loaded())
+        rt_.pushKey(typed);
+}
+QJsonObject AppController::typeRequest(const QByteArray& json) {
+    QJsonParseError parseError;
+    const QJsonDocument document = QJsonDocument::fromJson(json, &parseError);
+    if (parseError.error != QJsonParseError::NoError || !document.isObject())
+        return {{"ok", false}, {"error", "invalid type request"}};
+    const QJsonValue text = document.object().value("text");
+    if (!text.isString() || text.toString().isEmpty())
+        return {{"ok", false}, {"error", "missing text"}};
+    unsigned typed = 0;
+    unsigned pending = 0;
+    const std::string error = rt_.typeText(text.toString().toStdString(), typed, pending);
+    if (!error.empty())
+        return {{"ok", false}, {"error", QString::fromStdString(error)}};
+    return {{"ok", true}, {"typed", int(typed)}, {"pending", int(pending)}};
 }
 void AppController::attachFrame(QObject* o) {
     frame_ = qobject_cast<FrameItem*>(o);

@@ -6,16 +6,18 @@
 #include "Framebuffer.h"
 #include "Multiplayer.h"
 #include "Rv32Cpu.h"
+#include "SaveStore.h"
 #include <array>
 #include <chrono>
 #include <cstdint>
+#include <deque>
 #include <functional>
 #include <optional>
 #include <string>
 #include <unordered_map>
 #include <vector>
 namespace prg32 {
-/** Owns one cartridge execution session and implements all 144 entries of the PRG32 ABI 1.8 table. */
+/** Owns one cartridge execution session and implements all 181 entries of the PRG32 ABI 1.16 table. */
 class Runtime {
   public:
     struct PerfCase {
@@ -35,19 +37,66 @@ class Runtime {
         std::string game, player;
         uint32_t score;
     };
-    static constexpr uint32_t CurrentAbiHash = 0x71b93e23u, CompatHash0 = 0x006427c2u,
-                              CompatHash1 = 0x6be6e8d0u, CompatHash2 = 0x260f6136u, CompatHash3 = 0xb3845925u,
-                              HostBase = 0xf0000000u;
-    /** Entries in the installed ABI table: the count of prg32/abi/prg32_abi.json in firmware ABI 1.8. */
-    static constexpr uint32_t AbiFunctionCount = 144u;
+    /** PRG32_ABI_HASH of components/prg32/include/prg32_abi_hash.h (ABI 1.16, PRG32 SDK development 41769e3).
+     */
+    static constexpr uint32_t CurrentAbiHash = 0x61cd4735u;
+    /** PRG32_ABI_COMPAT_HASH_0 to _11: the hashes of the older tables this one extends (ABI 1.0 to 1.15). */
+    static constexpr std::array<uint32_t, 12> CompatibleAbiHashes = {
+        0x006427c2u,
+        0x6be6e8d0u,
+        0x260f6136u,
+        0xb3845925u,
+        0x71b93e23u,
+        0x37657de4u,
+        0x0c8e97eau,
+        0xa54883e7u,
+        0x544d8242u,
+        0x22f1daaeu,
+        0xe9738f6cu,
+        0x202d7587u,
+    };
+    static constexpr uint32_t HostBase = 0xf0000000u;
+    /** Entries in the installed ABI table: PRG32_ABI_FN_COUNT in firmware ABI 1.16. */
+    static constexpr uint32_t AbiFunctionCount = 181u;
     /** Minor version of the installed ABI table. */
-    static constexpr uint16_t AbiMinorVersion = 8u;
+    static constexpr uint16_t AbiMinorVersion = 16u;
+    /** PRG32_FEATURE_* bits of components/prg32/include/prg32_abi.h. */
     static constexpr uint32_t FeatureAudio = 1u << 0, FeatureWifi = 1u << 1, FeatureMultiplayer = 1u << 2,
                               FeatureMetrics = 1u << 3, FeatureAudioPlus = 1u << 4, FeatureKeyboard = 1u << 5,
-                              FeatureTilemap = 1u << 6, FeaturePlatformer = 1u << 7, FeatureSprites = 1u << 8;
-    static constexpr uint32_t ProvidedFeatures = FeatureAudio | FeatureMultiplayer | FeatureMetrics |
-                                                 FeatureAudioPlus | FeatureTilemap | FeaturePlatformer |
-                                                 FeatureSprites;
+                              FeatureTilemap = 1u << 6, FeaturePlatformer = 1u << 7, FeatureSprites = 1u << 8,
+                              FeatureSaves = 1u << 9, FeatureAudioPcm16 = 1u << 10,
+                              FeatureAudioBuses = 1u << 11, FeatureAudioSchedule = 1u << 12,
+                              FeatureAudioVoices = 1u << 13, FeatureAudioMod = 1u << 14,
+                              FeatureAudioLongSamples = 1u << 15, FeatureAudioModExtended = 1u << 16,
+                              FeatureAudioMix = 1u << 17, FeatureAudioHandles = 1u << 18,
+                              FeatureReadKey = 1u << 19, FeatureReadMouse = 1u << 20;
+    /** Audio features that only the firmware audio engine (PRG32QT_FIRMWARE_AUDIO) implements. */
+    static constexpr uint32_t FirmwareEngineAudioFeatures =
+        FeatureAudioPcm16 | FeatureAudioBuses | FeatureAudioSchedule | FeatureAudioVoices | FeatureAudioMod |
+        FeatureAudioLongSamples | FeatureAudioModExtended | FeatureAudioMix | FeatureAudioHandles;
+    static constexpr uint32_t ProvidedFeatures =
+        FeatureAudio | FeatureMultiplayer | FeatureMetrics | FeatureAudioPlus | FeatureTilemap |
+        FeaturePlatformer | FeatureSprites | FeatureSaves | FeatureReadKey | FeatureReadMouse
+#ifdef PRG32QT_FIRMWARE_AUDIO
+        | FirmwareEngineAudioFeatures
+#endif
+        ;
+    /** True for the current ABI hash and every older hash the table stays compatible with. */
+    static constexpr bool abiHashCompatible(uint32_t hash) {
+        if (hash == CurrentAbiHash)
+            return true;
+        for (uint32_t compatible : CompatibleAbiHashes) {
+            if (hash == compatible)
+                return true;
+        }
+        return false;
+    }
+    /** PRG32_KEY_* values that prg32_read_key returns besides printable ASCII 32..126. */
+    static constexpr uint16_t KeyBackspace = 8, KeyTab = 9, KeyEnter = 10, KeyEscape = 27, KeyDelete = 127;
+    /** Keys waiting for prg32_read_key at most (PRG32_INPUT_KEY_QUEUE); further keys are dropped. */
+    static constexpr size_t KeyQueueCapacity = 32;
+    /** PRG32_MOUSE_* button bits of prg32_mouse_t.buttons. */
+    static constexpr uint8_t MouseLeft = 0x01, MouseRight = 0x02, MouseMiddle = 0x04;
     /** Validate compatibility, allocate guest memory, and install the synthetic ABI table. */
     bool load(const Cartridge&, std::string&);
     /** Invoke the cartridge initialization entry point. */
@@ -159,6 +208,39 @@ class Runtime {
      * @param tiltY vertical tilt, -127 (up) to 127 (down), before the firmware's deadzone.
      */
     void setAnalogStick(bool available, int tiltX, int tiltY);
+    /**
+     * Queue one typed key for ABI #179 prg32_read_key (printable ASCII or a Key* value; 0 is ignored).
+     * Returns false when the queue already holds KeyQueueCapacity keys, as the console drops such a key.
+     */
+    bool pushKey(uint16_t key);
+    /** Characters one TYPE request may carry (PRG32_TYPE_MAX_CHARS). */
+    static constexpr size_t TypeMaxCharacters = 32;
+    /**
+     * Type `text` for prg32_read_key as the device protocol's TYPE message does (prg32_type_request_apply
+     * in the PRG32 SDK's prg32_key_request.c): 1 to 32 bytes of printable ASCII, '\n' (Enter), '\t',
+     * backspace (8), escape (27), and delete (127), typed whole or not at all. Returns an empty string and
+     * sets `typed` and `pending` on success, or the firmware's error text.
+     */
+    std::string typeText(const std::string& text, unsigned& typed, unsigned& pending);
+    /** prg32_input_type_char: the key a typed byte gives, or 0 when it cannot be typed. */
+    static uint16_t keyForCharacter(uint8_t character);
+    /** Report whether a mouse is attached and which PRG32_MOUSE_* buttons are down (ABI #180). */
+    void setMouse(bool present, uint8_t buttons);
+    /** Add mouse movement in counts (+x right, +y down, +wheel away from the user) for ABI #180. */
+    void moveMouse(int32_t dx, int32_t dy, int32_t wheel);
+    /** Keep cartridge saves (ABI #144-#150) under `directory`; empty keeps them in memory only. */
+    void setSaveDirectory(const std::filesystem::path& directory) {
+        saves_.setDirectory(directory);
+    }
+    /** The application identity the loaded cartridge's saves belong to. */
+    const std::string& applicationIdentity() const {
+        return applicationIdentity_;
+    }
+    /**
+     * Host pointer to `length` bytes of guest memory at guest address `address`, or nullptr when the range
+     * is not wholly inside guest memory. Valid until the next load().
+     */
+    const uint8_t* guestBytes(uint32_t address, uint32_t length) const;
     /** True while setAnalogStick() reports an attached stick. */
     bool analogAvailable() const {
         return analogAvailable_;
@@ -190,6 +272,10 @@ class Runtime {
   private:
     void hostCall(uint32_t);
     void hostCallCore(uint32_t);
+    /** ABI #144-#150, the save calls; returns the a0 result. */
+    int32_t saveCall(uint32_t index, uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3);
+    /** ABI #180 prg32_read_mouse(prg32_mouse_t*). */
+    uint32_t readMouse(uint32_t mouseAddress);
     uint32_t performanceCall(uint32_t, uint32_t, uint32_t);
     uint32_t guestPtr(uint32_t off) const {
         return base_ + off;
@@ -248,6 +334,13 @@ class Runtime {
     uint32_t base_ = 0, input_ = 0, abiOffset_ = 0, scratchOffset_ = 0;
     bool analogAvailable_ = false;
     int analogTiltX_ = 0, analogTiltY_ = 0;
+    SaveStore saves_;
+    std::string applicationIdentity_;
+    std::deque<uint16_t> keys_;
+    bool mousePresent_ = false;
+    uint8_t mouseButtons_ = 0;
+    /** Mouse movement not yet taken by prg32_read_mouse, saturated at +-MouseMotionLimit. */
+    int32_t mouseDx_ = 0, mouseDy_ = 0, mouseWheel_ = 0;
     std::vector<uint8_t> mem_;
     Rv32Cpu cpu_;
     Framebuffer fb_;

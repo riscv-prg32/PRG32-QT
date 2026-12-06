@@ -6,6 +6,7 @@
 #endif
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <fstream>
 #include <iostream>
 #include <iterator>
@@ -67,8 +68,10 @@ uint64_t framebufferHash(const std::vector<uint16_t>& pixels) {
 
 int main(int argc, char** argv) {
     if (argc < 2) {
-        std::cerr << "usage: prg32qt-headless file.prg32 [frames] [--require-performance] [--verify-media] "
-                     "[--unlimited] [--input frame:mask] [--dump-ppm path] [--audio-wav path]\n";
+        std::cerr
+            << "usage: prg32qt-headless file.prg32 [frames] [--require-performance] [--verify-media] "
+               "[--unlimited] [--input frame:mask] [--dump-ppm path] [--audio-wav path] [--save-dir path] "
+               "[--type text]\n";
         return 2;
     }
     std::ifstream f(argv[1], std::ios::binary);
@@ -91,10 +94,6 @@ int main(int argc, char** argv) {
     }
     std::vector<int16_t> pcm;
 #endif
-    if (!r.load(*c, e) || !r.init(e)) {
-        std::cerr << e << "\n";
-        return 4;
-    }
     int frames = argc > 2 ? std::stoi(argv[2]) : 300;
     bool verifyMedia = false;
     bool requirePerformance = false;
@@ -102,6 +101,7 @@ int main(int argc, char** argv) {
     std::map<int, uint32_t> scriptedInput;
     std::string dumpPath;
     std::string audioPath;
+    std::string typedText;
     for (int argument = 3; argument < argc; ++argument) {
         std::string option = argv[argument];
         verifyMedia |= option == "--verify-media";
@@ -121,20 +121,48 @@ int main(int argc, char** argv) {
             dumpPath = argv[++argument];
         if (option == "--audio-wav" && argument + 1 < argc)
             audioPath = argv[++argument];
+        if (option == "--save-dir" && argument + 1 < argc)
+            r.setSaveDirectory(argv[++argument]);
+        if (option == "--type" && argument + 1 < argc)
+            typedText = argv[++argument];
+    }
+    // Saves (ABI #144-#150) are read from --save-dir from init on; without it they live in memory only.
+    if (!r.load(*c, e)) {
+        std::cerr << e << "\n";
+        return 4;
+    }
+    // Text for prg32_read_key (ABI #179), typed after the load (which drops earlier keys) and before init;
+    // a newline is PRG32_KEY_ENTER.
+    for (char character : typedText)
+        r.pushKey(character == '\n' ? prg32::Runtime::KeyEnter : uint16_t(uint8_t(character)));
+    if (!r.init(e)) {
+        std::cerr << e << "\n";
+        return 4;
     }
     if (unlimited)
         r.setPerformanceMode(prg32::PerformanceMode::Unlimited);
     constexpr std::array<uint32_t, 10> inputSequence = {0, 1, 2, 4, 8, 16, 32, 64, 17, 34};
     std::set<uint64_t> frameHashes;
     size_t maximumNonBlackPixels = 0;
+    // Host cost of each update/draw cycle, for the PERF line: the 33 ms frame period is the budget a
+    // real-time host has for one frame.
+    uint64_t hostFrameMicrosecondsTotal = 0;
+    uint64_t hostFrameMicrosecondsMaximum = 0;
+    const uint64_t instructionsBefore = r.retiredInstructions();
     for (int i = 0; i < frames; i++) {
         uint32_t input = verifyMedia ? inputSequence[size_t(i / 30) % inputSequence.size()] : 0;
         if (auto scripted = scriptedInput.find(i); scripted != scriptedInput.end())
             input = scripted->second;
+        const auto frameStart = std::chrono::steady_clock::now();
         if (!r.frame(input, e)) {
             std::cerr << "frame " << i << ": " << e << "\n";
             return 5;
         }
+        const auto frameMicroseconds = uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(
+                                                    std::chrono::steady_clock::now() - frameStart)
+                                                    .count());
+        hostFrameMicrosecondsTotal += frameMicroseconds;
+        hostFrameMicrosecondsMaximum = std::max(hostFrameMicrosecondsMaximum, frameMicroseconds);
 #ifdef PRG32QT_FIRMWARE_AUDIO
         firmwareAudio.frameDone();
         auto mixed = firmwareAudio.take();
@@ -165,6 +193,14 @@ int main(int argc, char** argv) {
         return 6;
     }
     std::cout << c->name() << ": OK (" << frames << " frames)\n";
+    if (frames > 0) {
+        const uint64_t frameCount = uint64_t(frames);
+        std::cout << "PERF instructions_per_frame="
+                  << (r.retiredInstructions() - instructionsBefore) / frameCount
+                  << " host_us_per_frame=" << hostFrameMicrosecondsTotal / frameCount
+                  << " host_us_max=" << hostFrameMicrosecondsMaximum << " late_frames=" << r.lateFrames()
+                  << "\n";
+    }
 #ifdef PRG32QT_FIRMWARE_AUDIO
     {
         char hash[17];

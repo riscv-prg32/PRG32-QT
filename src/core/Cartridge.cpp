@@ -29,6 +29,119 @@ std::string Cartridge::metadataJson() const {
             return {m.data.begin(), m.data.end()};
     return {};
 }
+namespace {
+/**
+ * The top-level "id" string of a prg32-metadata-1.0 META JSON document, or nothing.
+ *
+ * A statement-for-statement port of meta_json_id() in the PRG32 SDK's components/prg32/prg32_cart.c (SDK
+ * development 41769e3), so the host names an application exactly as the console does: nesting is tracked
+ * so "id" keys of nested objects do not count, an "id" key written with an escape does not match, and an
+ * id that is empty, holds an escape or a non-printable byte, or is 64 bytes or longer is not usable.
+ */
+std::optional<std::string> metadataId(const std::string& json) {
+    // The console reads the id into a 64-byte buffer that keeps a terminating NUL.
+    constexpr size_t IdCapacity = 64;
+    // A key is compared only up to four bytes ("id" needs two).
+    constexpr size_t KeyCapacity = 4;
+    enum class State { ExpectKey, InKey, ExpectColon, ExpectValue, InId, Other };
+    State state = State::Other;
+    int depth = 0;
+    bool inString = false;
+    bool escape = false;
+    char key[KeyCapacity] = {};
+    size_t keyLength = 0;
+    bool keyIsId = false;
+    std::string id;
+    for (char character : json) {
+        if (state == State::InId) {
+            if (character == '"') {
+                if (id.empty())
+                    return std::nullopt;
+                return id;
+            }
+            if (character == '\\' || character < 0x20 || character > 0x7e || id.size() + 1 >= IdCapacity)
+                return std::nullopt;
+            id.push_back(character);
+            continue;
+        }
+        if (state == State::InKey) {
+            if (escape) {
+                escape = false;
+                keyIsId = false;
+            } else if (character == '\\') {
+                escape = true;
+            } else if (character == '"') {
+                keyIsId = keyIsId && keyLength == 2 && key[0] == 'i' && key[1] == 'd';
+                state = State::ExpectColon;
+            } else if (keyLength < KeyCapacity) {
+                key[keyLength++] = character;
+            } else {
+                keyIsId = false;
+            }
+            continue;
+        }
+        if (inString) {
+            if (escape)
+                escape = false;
+            else if (character == '\\')
+                escape = true;
+            else if (character == '"')
+                inString = false;
+            continue;
+        }
+        if (character == ' ' || character == '\n' || character == '\r' || character == '\t')
+            continue;
+        if (depth == 1 && state == State::ExpectKey && character == '"') {
+            state = State::InKey;
+            keyLength = 0;
+            keyIsId = true;
+            continue;
+        }
+        if (depth == 1 && state == State::ExpectColon) {
+            state = character == ':' ? State::ExpectValue : State::Other;
+            continue;
+        }
+        if (depth == 1 && state == State::ExpectValue) {
+            if (keyIsId) {
+                if (character != '"')
+                    return std::nullopt;
+                state = State::InId;
+                id.clear();
+                continue;
+            }
+            state = State::Other;
+        }
+        if (character == '"') {
+            inString = true;
+        } else if (character == '{' || character == '[') {
+            depth++;
+            if (depth == 1 && character == '{')
+                state = State::ExpectKey;
+        } else if (character == '}' || character == ']') {
+            if (--depth <= 0)
+                return std::nullopt;
+        } else if (character == ',' && depth == 1) {
+            state = State::ExpectKey;
+        }
+    }
+    return std::nullopt;
+}
+} // namespace
+std::string Cartridge::applicationIdentity() const {
+    // The id of the first META block, as set_app_id_locked() reads the trailer; otherwise "name:" and
+    // the header name, which a rebuild keeps.
+    for (const auto& block : metadata_) {
+        if (block.type != "META")
+            continue;
+        if (auto id = metadataId(std::string(block.data.begin(), block.data.end())))
+            return *id;
+        break;
+    }
+    size_t nameLength = 0;
+    while (nameLength < sizeof(h_.name) && h_.name[nameLength] != '\0')
+        ++nameLength;
+    return "name:" + std::string(h_.name, nameLength);
+}
 std::optional<Cartridge> Cartridge::parse(std::span<const uint8_t> b, std::string& e, bool validateCRC) {
     if (b.size() < 72 || std::memcmp(b.data(), "PRG2", 4)) {
         e = "not a PRG2 cartridge";

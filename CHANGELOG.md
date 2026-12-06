@@ -4,6 +4,20 @@ All notable changes to PRG32-QT will be documented here. The project follows Sem
 
 ## [Unreleased]
 
+- Align with PRG32 SDK `development` (`41769e3`): cartridge ABI 1.16, hash `0x61cd4735`, 181 calls, accepting
+  every older table back to ABI 1.0.
+  - Saves (#144-#150): the console's slots, limits, and error codes, kept as `.prg32sav` containers under the
+    app's data folder (`PRG32Saves`); `prg32qt-headless --save-dir` keeps them between runs.
+  - Extended audio (#151-#178): MOD and extended MOD playback, voice handles, buses, scheduled events, and mix
+    modes, through the firmware's own engine, which now replaces `audio.c` with a host port.
+  - `read_key` (#179): keys typed on the player's keyboard, the device protocol's `TYPE` message (capability
+    `type`), and `POST /api/type`, with the firmware's rules and error texts; `prg32qt-headless --type`.
+  - `read_mouse` (#180) reports no mouse: no target maps a host mouse yet.
+- Faster interpreter and renderer, with identical output on every Store cartridge: one bounds check per memory
+  access, one 32-bit fetch per instruction, and nearest-palette lookups cached per palette generation (Moana's
+  frame time drops from 13.3 ms to 0.8 ms). `prg32qt-headless` prints a `PERF` line.
+- Fix C.JALR with `rs1 = ra`: the jump target is read before `ra` is written.
+
 - `/api/runtime` reports `multiplayer`: the server in use, whether it was found on the local network, the local
   server setting, the player ID (0 until admitted) and the live peer count.
 - `--cartridge` accepts a path relative to the app's Documents folder, and a cartridge given at launch opens the

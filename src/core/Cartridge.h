@@ -68,6 +68,11 @@ class Cartridge {
     }
     std::string name() const;
     std::string metadataJson() const;
+    /**
+     * The application identity saves belong to (PRG32 save ABI 1.9): the top-level "id" of the META block
+     * when it is 1 to 63 printable ASCII bytes, otherwise "name:" followed by the header name.
+     */
+    std::string applicationIdentity() const;
 
   private:
     CartHeaderV1 h_{};

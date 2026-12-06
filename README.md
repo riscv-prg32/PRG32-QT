@@ -9,7 +9,8 @@ Supported host targets are **Windows, Linux, Raspberry Pi OS/Raspbian, macOS, iO
 - PRG2 validation, CRC, ABI/import-model and feature checks.
 - RV32IMAC guest execution including compressed instructions, atomics and counters used by portable cartridges.
 - Three persistent performance profiles: Accurate ESP32-C6 timing by default, 30 FPS Optimal, and Unlimited.
-- PRG32 ABI 1.8 (`0x71b93e23`) plus documented compatible hashes.
+- PRG32 ABI 1.16 (`0x61cd4735`, PRG32 SDK `development`) plus its compatible hashes back to ABI 1.0: cartridge saves,
+  the firmware engine's extended audio (MOD, voices, buses, scheduling), and typed keys.
 - 320x200 indexed/RGB565 rendering, primitives, text, tiles, playfields, parallax, platform helpers, RGB565/indexed/bitplane sprites and animation.
 - The PRG32 firmware's audio engine (8 voices, ADSR, synth and filter, AUD0 samples and tracks, stereo), played through Qt Multimedia.
 - Safe-area-aware touch controls on mobile; keyboard plus hot-plug game controller support on desktop; controller-first, game-only fullscreen presentation on TV.

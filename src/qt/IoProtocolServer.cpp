@@ -34,6 +34,8 @@ enum : quint8 {
     WifiSet,
     WifiForget,
     Key,
+    /** 0x12 TYPE (prg32-io-1.0, PRG32 SDK development): text for prg32_read_key. */
+    Type = 0x12,
     Status = 0x80,
     ResultData = 0x81
 };
@@ -171,7 +173,7 @@ void IoProtocolServer::handle(QTcpSocket* socket, quint8 type, quint32 requestId
              requestId,
              compact({{"ok", true},
                       {"protocol", "prg32-io-1.0"},
-                      {"capabilities", QJsonArray{"upload", "run", "debug", "performance", "keys"}},
+                      {"capabilities", QJsonArray{"upload", "run", "debug", "performance", "keys", "type"}},
                       {"keys", keyNames()},
                       {"debug_supported", true},
                       {"firmware", QStringLiteral("qt-" PRG32QT_VERSION)},
@@ -320,6 +322,19 @@ void IoProtocolServer::handle(QTcpSocket* socket, quint8 type, quint32 requestId
     }
     if (type == Key) {
         handleKey(socket, requestId, payload);
+        return;
+    }
+    if (type == Type) {
+        if (uploadSlot_ >= 0) {
+            status(socket, requestId, false, QStringLiteral("upload in progress"));
+            return;
+        }
+        const QJsonObject result = controller_->typeRequest(payload);
+        if (!result.value("ok").toBool()) {
+            status(socket, requestId, false, result.value("error").toString());
+            return;
+        }
+        send(socket, Status, 1, requestId, compact(result));
         return;
     }
     if (type == WifiScan || type == WifiSet || type == WifiForget) {

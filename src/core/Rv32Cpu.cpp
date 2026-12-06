@@ -1,6 +1,7 @@
 // RV32IMAC fetch, memory, and instruction semantics for the portable architecture layer.
 #include "Rv32Cpu.h"
 #include <algorithm>
+#include <bit>
 #include <cstring>
 #include <limits>
 namespace prg32 {
@@ -24,52 +25,61 @@ uint32_t Rv32Cpu::sext(uint32_t v, unsigned n) const {
     uint32_t m = 1u << (n - 1);
     return (v ^ m) - m;
 }
+// Guest memory is little-endian (RISC-V) and every supported host (x86-64, ARMv7, AArch64) is too, so a
+// bounds-checked memcpy reads or writes a multi-byte guest value directly.
+// The instruction loop in call() runs every guest instruction of a frame. GCC and Clang inline step(),
+// exec16(), and exec32() into it with `flatten`, which removes two calls per instruction (about 7% of a
+// frame on the heaviest Store cartridge); MSVC has no equivalent attribute and keeps the calls.
+#if defined(__GNUC__) || defined(__clang__)
+#define PRG32_INTERPRETER_LOOP __attribute__((flatten))
+#else
+#define PRG32_INTERPRETER_LOOP
+#endif
+static_assert(std::endian::native == std::endian::little, "guest memory access assumes a little-endian host");
+bool Rv32Cpu::inBounds(uint32_t address, uint32_t width) const {
+    const uint64_t offset = uint64_t(address) - base_;
+    return mem_ && address >= base_ && offset + width <= mem_->size();
+}
 uint8_t Rv32Cpu::load8(uint32_t a, bool& ok) const {
-    uint64_t o = uint64_t(a) - base_;
-    ok = mem_ && a >= base_ && o < mem_->size();
-    return ok ? (*mem_)[o] : 0;
+    ok = inBounds(a, sizeof(uint8_t));
+    return ok ? (*mem_)[a - base_] : 0;
 }
 uint16_t Rv32Cpu::load16(uint32_t a, bool& ok) const {
-    bool a0, a1;
-    auto v = load8(a, a0) | uint16_t(load8(a + 1, a1)) << 8;
-    ok = a0 && a1;
-    return v;
+    uint16_t value = 0;
+    ok = inBounds(a, sizeof(value));
+    if (ok)
+        std::memcpy(&value, mem_->data() + (a - base_), sizeof(value));
+    return value;
 }
 uint32_t Rv32Cpu::load32(uint32_t a, bool& ok) const {
-    bool a0, a1;
-    uint16_t l = load16(a, a0), h = load16(a + 2, a1);
-    ok = a0 && a1;
-    return l | uint32_t(h) << 16;
+    uint32_t value = 0;
+    ok = inBounds(a, sizeof(value));
+    if (ok)
+        std::memcpy(&value, mem_->data() + (a - base_), sizeof(value));
+    return value;
 }
 void Rv32Cpu::store8(uint32_t a, uint8_t v, bool& ok) {
-    uint64_t o = uint64_t(a) - base_;
-    ok = mem_ && a >= base_ && o < mem_->size();
+    ok = inBounds(a, sizeof(v));
     if (ok) {
-        (*mem_)[o] = v;
+        (*mem_)[a - base_] = v;
         hasReservation_ = false;
     }
 }
 void Rv32Cpu::store16(uint32_t a, uint16_t v, bool& ok) {
-    const uint64_t offset = uint64_t(a) - base_;
-    ok = mem_ && a >= base_ && offset + sizeof(v) <= mem_->size();
+    ok = inBounds(a, sizeof(v));
     if (!ok)
         return;
-    (*mem_)[offset] = uint8_t(v);
-    (*mem_)[offset + 1] = uint8_t(v >> 8);
+    std::memcpy(mem_->data() + (a - base_), &v, sizeof(v));
     hasReservation_ = false;
 }
 void Rv32Cpu::store32(uint32_t a, uint32_t v, bool& ok) {
-    const uint64_t offset = uint64_t(a) - base_;
-    ok = mem_ && a >= base_ && offset + sizeof(v) <= mem_->size();
+    ok = inBounds(a, sizeof(v));
     if (!ok)
         return;
-    (*mem_)[offset] = uint8_t(v);
-    (*mem_)[offset + 1] = uint8_t(v >> 8);
-    (*mem_)[offset + 2] = uint8_t(v >> 16);
-    (*mem_)[offset + 3] = uint8_t(v >> 24);
+    std::memcpy(mem_->data() + (a - base_), &v, sizeof(v));
     hasReservation_ = false;
 }
-bool Rv32Cpu::call(uint32_t entry, uint32_t a0, uint64_t budget, std::string& e) {
+PRG32_INTERPRETER_LOOP bool Rv32Cpu::call(uint32_t entry, uint32_t a0, uint64_t budget, std::string& e) {
     if (!beginCall(entry, a0, e))
         return false;
     while (callActive() && budget--) {
@@ -105,8 +115,20 @@ bool Rv32Cpu::step(std::string& e) {
     bool ok;
     lastInstructionAddress_ = pc_;
     instructionTrace_[instructionTraceNext_] = pc_;
-    instructionTraceNext_ = (instructionTraceNext_ + 1) % instructionTrace_.size();
-    instructionTraceCount_ = std::min(instructionTraceCount_ + 1, instructionTrace_.size());
+    // The trace length is a power of two, so the ring index wraps with a mask.
+    instructionTraceNext_ = (instructionTraceNext_ + 1) & (instructionTrace_.size() - 1);
+    if (instructionTraceCount_ < instructionTrace_.size())
+        ++instructionTraceCount_;
+    // Fetch four bytes when they are all inside guest memory: one bounds check serves both a compressed
+    // instruction (low halfword) and a 32-bit one. Near the end of memory fall back to the halfword.
+    if (inBounds(pc_, sizeof(uint32_t))) {
+        uint32_t word = 0;
+        std::memcpy(&word, mem_->data() + (pc_ - base_), sizeof(word));
+        // RVC: an instruction whose two low bits are not 0b11 is 16 bits long.
+        if ((word & 3) != 3)
+            return exec16(uint16_t(word), e);
+        return exec32(word, e);
+    }
     uint16_t lo = load16(pc_, ok);
     if (!ok) {
         e = "instruction fetch outside cartridge memory";
@@ -114,12 +136,8 @@ bool Rv32Cpu::step(std::string& e) {
     }
     if ((lo & 3) != 3)
         return exec16(lo, e);
-    uint32_t ins = load32(pc_, ok);
-    if (!ok) {
-        e = "truncated 32-bit instruction";
-        return false;
-    }
-    return exec32(ins, e);
+    e = "truncated 32-bit instruction";
+    return false;
 }
 std::vector<uint32_t> Rv32Cpu::recentInstructionAddresses() const {
     std::vector<uint32_t> addresses;
@@ -626,9 +644,11 @@ bool Rv32Cpu::exec16(uint16_t c, std::string& e) {
                     return false;
                 }
                 if (rs2 == 0) {
+                    // C.JALR: read the target before writing the link, so `c.jalr ra` jumps to the old ra.
                     timingClass = InstructionTimingClass::Jump;
+                    const uint32_t target = x_[rd] & ~1u;
                     wr(1, npc);
-                    npc = x_[rd] & ~1u;
+                    npc = target;
                 } else
                     wr(rd, x_[rd] + x_[rs2]);
             }

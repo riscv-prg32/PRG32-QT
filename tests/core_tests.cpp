@@ -18,6 +18,7 @@
 #include <climits>
 #include <cstddef>
 #include <cstring>
+#include <filesystem>
 #include <functional>
 #include <iostream>
 #include <optional>
@@ -165,6 +166,152 @@ class ScriptedMultiplayer final : public MultiplayerService {
         return admittedId;
     }
 };
+// ABI 1.9 saves (#144-#150) as components/prg32/prg32_save.c of PRG32 SDK development 41769e3 answers them.
+static void testSaveCalls() {
+    constexpr uint32_t Results = TestLoadAddress + 0xa00u;
+    constexpr uint32_t Data = TestLoadAddress + 0xb00u;
+    constexpr uint32_t Buffer = TestLoadAddress + 0xb40u;
+    constexpr uint32_t Info = TestLoadAddress + 0xb80u;
+    constexpr uint32_t Caps = TestLoadAddress + 0xbc0u;
+    constexpr uint32_t Payload = 0x44434241u; // "ABCD"
+    constexpr uint32_t PayloadSize = 4;
+    constexpr uint32_t Schema = 7;
+    constexpr uint32_t ManualSlot = 1;
+    constexpr uint32_t InvalidSlot = SaveStore::SlotCount;
+    constexpr uint32_t TooSmallCapacity = 2;
+    constexpr uint32_t BigCapacity = 64;
+    // One container of a 4-byte payload: the 112-byte header and the payload, padded to 4 bytes.
+    constexpr uint32_t StoredContainer = SaveStore::HeaderSize + PayloadSize;
+    const auto directory = std::filesystem::temp_directory_path() / "prg32qt-core-tests-saves";
+    std::filesystem::remove_all(directory);
+    std::string e;
+    {
+        Runtime runtime;
+        runtime.setSaveDirectory(directory);
+        runTestCartridge(runtime, [&](TestCode& c) {
+            c.li(TestCode::A0, Payload);
+            c.keepResult(Data);
+            c.call(144, {ManualSlot, Schema, Data, PayloadSize}); // save_write
+            c.keepResult(Results);
+            c.call(146, {ManualSlot}); // save_exists
+            c.keepResult(Results + 4);
+            c.call(147, {ManualSlot}); // save_size
+            c.keepResult(Results + 8);
+            c.call(145, {ManualSlot, Buffer, TooSmallCapacity}); // save_read, buffer too small
+            c.keepResult(Results + 12);
+            c.call(145, {ManualSlot, Buffer, BigCapacity}); // save_read
+            c.keepResult(Results + 16);
+            c.call(149, {ManualSlot, Info}); // save_info
+            c.keepResult(Results + 20);
+            c.call(150, {Caps}); // save_caps
+            c.keepResult(Results + 24);
+            c.call(146, {InvalidSlot});
+            c.keepResult(Results + 28);
+            c.call(144, {0, 0, Data, SaveStore::MaxSize + 1}); // over the largest save
+            c.keepResult(Results + 32);
+            c.call(147, {0}); // empty autosave slot
+            c.keepResult(Results + 36);
+        });
+        assert(runtime.applicationIdentity() == "name:abi-test");
+        assert(guestWord(runtime, Results) == 0);
+        assert(guestWord(runtime, Results + 4) == 1);
+        assert(guestWord(runtime, Results + 8) == PayloadSize);
+        assert(guestWord(runtime, Results + 12) == uint32_t(SaveStore::ErrTooSmall));
+        assert(guestWord(runtime, Results + 16) == PayloadSize);
+        assert(guestWord(runtime, Buffer) == Payload);
+        assert(guestWord(runtime, Results + 20) == 0);
+        assert(guestWord(runtime, Info) == PayloadSize);
+        assert(guestWord(runtime, Info + 4) == Schema);
+        assert(guestWord(runtime, Info + 8) >= 1);
+        assert(guestWord(runtime, Results + 24) == 0);
+        assert(guestWord(runtime, Caps) == SaveStore::SlotCount);
+        assert(guestWord(runtime, Caps + 4) == SaveStore::MaxSize);
+        assert(guestWord(runtime, Caps + 8) == SaveStore::AppQuota);
+        assert(guestWord(runtime, Caps + 12) == StoredContainer);
+        assert(guestWord(runtime, Caps + 16) == SaveStore::Capacity - StoredContainer);
+        assert(guestWord(runtime, Results + 28) == uint32_t(SaveStore::ErrInvalid));
+        assert(guestWord(runtime, Results + 32) == uint32_t(SaveStore::ErrInvalid));
+        assert(guestWord(runtime, Results + 36) == uint32_t(SaveStore::ErrNotFound));
+    }
+    // A new session finds the save on disk, as a power cycle keeps it on flash; delete removes it.
+    {
+        Runtime runtime;
+        runtime.setSaveDirectory(directory);
+        runTestCartridge(runtime, [&](TestCode& c) {
+            c.call(145, {ManualSlot, Buffer, BigCapacity});
+            c.keepResult(Results);
+            c.call(148, {ManualSlot}); // save_delete
+            c.keepResult(Results + 4);
+            c.call(146, {ManualSlot});
+            c.keepResult(Results + 8);
+            c.call(148, {ManualSlot}); // deleting an empty slot succeeds
+            c.keepResult(Results + 12);
+        });
+        assert(guestWord(runtime, Results) == PayloadSize);
+        assert(guestWord(runtime, Buffer) == Payload);
+        assert(guestWord(runtime, Results + 4) == 0);
+        assert(guestWord(runtime, Results + 8) == 0);
+        assert(guestWord(runtime, Results + 12) == 0);
+    }
+    std::filesystem::remove_all(directory);
+    // The container is the console's export format: magic, version 1, a 112-byte header, and a CRC.
+    const std::vector<uint8_t> payload = {1, 2, 3};
+    const auto container = SaveStore::encodeContainer("name:abi-test", 2, 5, 9, 0, payload);
+    assert(container.size() == SaveStore::HeaderSize + payload.size());
+    assert(std::memcmp(container.data(), "PRG32SAV", 8) == 0);
+    assert(container[8] == 1 && container[10] == SaveStore::HeaderSize);
+    assert(std::memcmp(container.data() + 48, "name:abi-test", 13) == 0);
+}
+// ABI 1.16 typed keys (#179) and mouse (#180), as components/prg32/prg32_controller.c answers them.
+static void testKeyAndMouse() {
+    constexpr uint32_t Results = TestLoadAddress + 0xa00u;
+    constexpr uint32_t Mouse = TestLoadAddress + 0xb00u;
+    Runtime runtime;
+    runTestCartridge(
+        runtime,
+        [](TestCode&) {},
+        [&](TestCode& c) {
+            c.call(179);
+            c.keepResult(Results);
+            c.call(179);
+            c.keepResult(Results + 4);
+            c.call(179);
+            c.keepResult(Results + 8);
+            c.call(180, {Mouse});
+            c.keepResult(Results + 12);
+            c.call(180, {0}); // NULL only tests for a mouse
+            c.keepResult(Results + 16);
+        });
+    assert(runtime.pushKey('A'));
+    assert(runtime.pushKey(Runtime::KeyEnter));
+    std::string e;
+    assert(runtime.frame(0, e));
+    assert(guestWord(runtime, Results) == 'A');
+    assert(guestWord(runtime, Results + 4) == Runtime::KeyEnter);
+    assert(guestWord(runtime, Results + 8) == 0);
+    // No mouse: 0 and a zeroed prg32_mouse_t.
+    assert(guestWord(runtime, Results + 12) == 0);
+    assert(guestWord(runtime, Mouse) == 0 && guestWord(runtime, Mouse + 4) == 0);
+    // Movement beyond int16_t and int8_t is kept for the next read.
+    constexpr int32_t FarRight = 40000, Up = -5, Wheel = 300;
+    runtime.setMouse(true, Runtime::MouseLeft);
+    runtime.moveMouse(FarRight, Up, Wheel);
+    assert(runtime.frame(0, e));
+    assert(guestWord(runtime, Results + 12) == 1);
+    assert(guestWord(runtime, Results + 16) == 1);
+    const uint32_t first = guestWord(runtime, Mouse);
+    assert(int16_t(first & 0xffff) == 32767 && int16_t(first >> 16) == Up);
+    const uint32_t wheelAndButtons = guestWord(runtime, Mouse + 4);
+    assert(int8_t(wheelAndButtons & 0xff) == 127 && ((wheelAndButtons >> 8) & 0xff) == Runtime::MouseLeft);
+    assert(runtime.frame(0, e));
+    const uint32_t second = guestWord(runtime, Mouse);
+    assert(int16_t(second & 0xffff) == FarRight - 32767 && int16_t(second >> 16) == 0);
+    assert(int8_t(guestWord(runtime, Mouse + 4) & 0xff) == 127);
+    // The key queue holds 32 keys, as PRG32_INPUT_KEY_QUEUE.
+    for (size_t key = 0; key < Runtime::KeyQueueCapacity; ++key)
+        assert(runtime.pushKey('x'));
+    assert(!runtime.pushKey('y'));
+}
 // ABI 1.8 appended #139 to #143: pinned to prg32_multiplayer.c and prg32_input.c of firmware 82b8925.
 static void testAbi18Calls() {
     constexpr uint32_t Results = TestLoadAddress + 0x900u;
@@ -448,11 +595,59 @@ static void testFirmwareAudioTrustBoundary() {
         firmware.take();
     }
 }
+// ABI #151-#178 reach the firmware engine (components/prg32_audio of PRG32 SDK development 41769e3).
+static void testFirmwareAudioExtendedCalls() {
+    constexpr uint32_t Results = TestLoadAddress + 0xa00u;
+    constexpr uint32_t Channel = 2, DefaultInstrument = 0, MiddleC = 60, Volume = 200, LongNote = 2000;
+    constexpr uint32_t FramesToPlay = 10;
+    constexpr uint32_t EngineVoices = 8;
+    TestCode code;
+    code.begin();
+    code.end();
+    const uint32_t updateOffset = code.begin();
+    code.call(159); // voice_count
+    code.keepResult(Results);
+    code.call(171, {Channel, DefaultInstrument, MiddleC, Volume, LongNote}); // note_handle
+    code.keepResult(Results + 4);
+    code.call(155); // clock_ms
+    code.keepResult(Results + 8);
+    code.call(162, {0, 0, 0}); // mod_play(NULL, 0, 0)
+    code.keepResult(Results + 12);
+    code.call(164); // mod_position
+    code.keepResult(Results + 16);
+    code.end();
+    const uint32_t drawOffset = uint32_t(code.words.size() * 4);
+    code.words.push_back(rvJalr(0, TestCode::Ra, 0));
+    auto cart = testCartridge(code, updateOffset, drawOffset);
+    assert(cart);
+    Runtime runtime;
+    NullAudioSink silent;
+    runtime.setAudioSink(&silent);
+    FirmwareAudio firmware;
+    std::string e;
+    const std::vector<uint8_t> noImage;
+    assert(firmware.attach(runtime, *cart, noImage, e));
+    assert(runtime.load(*cart, e) && runtime.init(e));
+    for (uint32_t frame = 0; frame < FramesToPlay; ++frame) {
+        assert(runtime.frame(0, e));
+        firmware.frameDone();
+        firmware.take();
+    }
+    assert(guestWord(runtime, Results) == EngineVoices);
+    assert(int32_t(guestWord(runtime, Results + 4)) >= 0);
+    // Frame 9 starts at 297 ms; the engine has rendered the whole 20 ms buffers before it.
+    assert(guestWord(runtime, Results + 8) == 280);
+    assert(int32_t(guestWord(runtime, Results + 12)) < 0);
+    assert(guestWord(runtime, Results + 16) == 0xffffffffu);
+}
 #endif
 int main() {
 #ifdef PRG32QT_FIRMWARE_AUDIO
     testFirmwareAudioTrustBoundary();
+    testFirmwareAudioExtendedCalls();
 #endif
+    testSaveCalls();
+    testKeyAndMouse();
     testAbi18Calls();
     testAnalogStick();
     testAbiHashZeroRefused();
@@ -481,7 +676,9 @@ int main() {
     static_assert(prg32qt::input::D == 256);
     static_assert(prg32qt::input::L == 512);
     static_assert(prg32qt::input::R == 1024);
-    static_assert(Runtime::AbiFunctionCount == 144);
+    static_assert(Runtime::AbiFunctionCount == 181);
+    static_assert(Runtime::AbiMinorVersion == 16);
+    static_assert(Runtime::abiHashCompatible(0x71b93e23u) && Runtime::abiHashCompatible(0x61cd4735u));
     static_assert((Runtime::ProvidedFeatures & Runtime::FeatureMultiplayer) != 0);
     static_assert(sizeof(MultiplayerPeer) == 24);
     InputState input;

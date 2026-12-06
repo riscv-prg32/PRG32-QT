@@ -6,8 +6,8 @@ link with Bonjour/mDNS, so tooling does not need a manually entered numeric IP a
 
 For offline local development, the application also listens on
 `127.0.0.1:8081` using the versioned `prg32-io-1.0` framed device protocol.
-It supports automatic upload, run, debugger launch, and performance-result
-retrieval. This listener is loopback-only and is not advertised: the protocol
+It supports automatic upload, run, debugger launch, performance-result
+retrieval, buttons (`KEY`), and typed text (`TYPE`, 0x12, capability `type`). This listener is loopback-only and is not advertised: the protocol
 has no authentication and must not be exposed as a LAN control service.
 
 ## DNS-SD contract
@@ -71,6 +71,10 @@ The discovery document at `GET /api` lists the active endpoints. The current hos
 | `POST` | `/api/scores` | Submit a local score |
 | `GET` | `/api/debug?address=0x40800000&length=128` | Debug state, registers, and bounded guest-memory bytes |
 | `POST` | `/api/debug` | Enable, pause, single-step, or resume guest execution |
+| `POST` | `/api/type` | Type `{"text": ...}` for `prg32_read_key` (ABI #179): 1 to 32 printable ASCII characters, `\n`, `\t`, backspace, escape, or delete, all typed or none; `{"ok":true,"typed":n,"pending":n}`, or 400 with the firmware's `error` text |
+
+The firmware's `/api/saves` export and import endpoints are not implemented; saves are kept as `.prg32sav` files in
+the application's data folder (see `docs/ARCHITECTURE.md`).
 
 Uploads still pass the normal PRG2 bounds, CRC, ABI, feature, import-model, and memory validation. Discovery does
 not weaken cartridge isolation or execute native host code.

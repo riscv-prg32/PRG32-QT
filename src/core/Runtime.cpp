@@ -126,8 +126,7 @@ bool Runtime::load(const Cartridge& c, std::string& e) {
         return false;
     }
     // Like prg32_cart.c, a portable (v2-header) cartridge must name a compatible hash; 0 is not one.
-    if (c.abiHash() != CurrentAbiHash && c.abiHash() != CompatHash0 && c.abiHash() != CompatHash1 &&
-        c.abiHash() != CompatHash2 && c.abiHash() != CompatHash3) {
+    if (!abiHashCompatible(c.abiHash())) {
         e = "incompatible PRG32 ABI hash";
         return false;
     }
@@ -166,7 +165,198 @@ bool Runtime::load(const Cartridge& c, std::string& e) {
     debugPhase_ = DebugPhase::Idle;
     channelVolumes_.fill(255);
     channelPans_.fill(0);
+    applicationIdentity_ = c.applicationIdentity();
+    // As prg32_cart.c does when it loads a cartridge: keys typed and mouse movement before it are dropped.
+    keys_.clear();
+    mouseDx_ = 0;
+    mouseDy_ = 0;
+    mouseWheel_ = 0;
     return true;
+}
+const uint8_t* Runtime::guestBytes(uint32_t address, uint32_t length) const {
+    const uint64_t offset = uint64_t(address) - base_;
+    if (address < base_ || offset + length > mem_.size())
+        return nullptr;
+    return mem_.data() + offset;
+}
+bool Runtime::pushKey(uint16_t key) {
+    if (key == 0)
+        return true;
+    if (keys_.size() >= KeyQueueCapacity)
+        return false;
+    keys_.push_back(key);
+    return true;
+}
+uint16_t Runtime::keyForCharacter(uint8_t character) {
+    constexpr uint8_t FirstPrintable = 32;
+    constexpr uint8_t LastPrintable = 126;
+    if (character >= FirstPrintable && character <= LastPrintable)
+        return character;
+    switch (character) {
+    case '\n':
+        return KeyEnter;
+    case KeyBackspace:
+        return KeyBackspace;
+    case '\t':
+        return KeyTab;
+    case KeyEscape:
+        return KeyEscape;
+    case KeyDelete:
+        return KeyDelete;
+    default:
+        return 0;
+    }
+}
+std::string Runtime::typeText(const std::string& text, unsigned& typed, unsigned& pending) {
+    if (text.empty())
+        return "missing text";
+    if (text.size() > TypeMaxCharacters)
+        return "text too long";
+    std::vector<uint16_t> keys;
+    for (char character : text) {
+        const uint16_t key = keyForCharacter(uint8_t(character));
+        if (key == 0) {
+            char reason[40];
+            std::snprintf(
+                reason, sizeof reason, "cannot type character 0x%02x", unsigned(uint8_t(character)));
+            return reason;
+        }
+        keys.push_back(key);
+    }
+    if (keys.size() > KeyQueueCapacity - keys_.size())
+        return "typed keys not read yet";
+    for (uint16_t key : keys)
+        keys_.push_back(key);
+    typed = unsigned(keys.size());
+    pending = unsigned(keys_.size());
+    return {};
+}
+void Runtime::setMouse(bool present, uint8_t buttons) {
+    mousePresent_ = present;
+    mouseButtons_ = present ? buttons : 0;
+}
+namespace {
+/** prg32_input_common.c PRG32_INPUT_MOUSE_LIMIT: pending movement saturates here. */
+constexpr int32_t MouseMotionLimit = 1'000'000;
+/** prg32_mouse_t's int16_t dx/dy and int8_t wheel ranges. */
+constexpr int32_t MouseAxisLimit = 32767;
+constexpr int32_t MouseWheelLimit = 127;
+// prg32_mouse_t layout: int16_t dx at 0, int16_t dy at 2, int8_t wheel at 4, uint8_t buttons at 5.
+constexpr uint32_t MouseOffsetDx = 0;
+constexpr uint32_t MouseOffsetDy = 2;
+constexpr uint32_t MouseOffsetWheel = 4;
+constexpr uint32_t MouseOffsetButtons = 5;
+
+int32_t mouseSum(int32_t total, int32_t delta) {
+    return int32_t(std::clamp<int64_t>(int64_t(total) + delta, -MouseMotionLimit, MouseMotionLimit));
+}
+/** Up to `limit` counts of `total`, leaving the rest for the next read (prg32_input_mouse_take). */
+int32_t mousePart(int32_t& total, int32_t limit) {
+    const int32_t part = std::clamp(total, -limit, limit);
+    total -= part;
+    return part;
+}
+} // namespace
+void Runtime::moveMouse(int32_t dx, int32_t dy, int32_t wheel) {
+    mouseDx_ = mouseSum(mouseDx_, dx);
+    mouseDy_ = mouseSum(mouseDy_, dy);
+    mouseWheel_ = mouseSum(mouseWheel_, wheel);
+}
+uint32_t Runtime::readMouse(uint32_t mouseAddress) {
+    // prg32_controller.c prg32_read_mouse: NULL only tests for a mouse; without one the movement left
+    // behind is dropped and *mouse is zeroed.
+    if (mouseAddress == 0)
+        return mousePresent_ ? 1 : 0;
+    int32_t dx = 0;
+    int32_t dy = 0;
+    int32_t wheel = 0;
+    if (mousePresent_) {
+        dx = mousePart(mouseDx_, MouseAxisLimit);
+        dy = mousePart(mouseDy_, MouseAxisLimit);
+        wheel = mousePart(mouseWheel_, MouseWheelLimit);
+    } else {
+        mouseDx_ = 0;
+        mouseDy_ = 0;
+        mouseWheel_ = 0;
+    }
+    bool ok = true;
+    cpu_.store16(mouseAddress + MouseOffsetDx, uint16_t(int16_t(dx)), ok);
+    cpu_.store16(mouseAddress + MouseOffsetDy, uint16_t(int16_t(dy)), ok);
+    cpu_.store8(mouseAddress + MouseOffsetWheel, uint8_t(int8_t(wheel)), ok);
+    cpu_.store8(mouseAddress + MouseOffsetButtons, mousePresent_ ? mouseButtons_ : 0, ok);
+    return mousePresent_ ? 1 : 0;
+}
+int32_t Runtime::saveCall(uint32_t index, uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3) {
+    // Guest pointers are checked against guest memory where the console checks only for NULL and for a
+    // range that wraps: on the host a range outside guest memory is PRG32_SAVE_ERR_INVALID.
+    const uint32_t slot = a0;
+    bool ok = true;
+    switch (index) {
+    case 144: {
+        // prg32_save_write(slot, schema, data, size)
+        const uint32_t size = a3;
+        if (size > SaveStore::MaxSize)
+            return SaveStore::ErrInvalid;
+        const uint8_t* data = size ? guestBytes(a2, size) : nullptr;
+        if (size && !data)
+            return SaveStore::ErrInvalid;
+        return saves_.write(applicationIdentity_, slot, a1, std::span<const uint8_t>(data, size));
+    }
+    case 145: {
+        // prg32_save_read(slot, buffer, capacity)
+        const uint32_t capacity = a2;
+        if (capacity && !guestBytes(a1, capacity))
+            return SaveStore::ErrInvalid;
+        std::vector<uint8_t> payload;
+        const int result = saves_.read(applicationIdentity_, slot, capacity, payload);
+        for (size_t offset = 0; result > 0 && offset < payload.size(); ++offset)
+            cpu_.store8(a1 + uint32_t(offset), payload[offset], ok);
+        return result;
+    }
+    case 146:
+        // prg32_save_exists(slot)
+        return saves_.exists(applicationIdentity_, slot);
+    case 147:
+        // prg32_save_size(slot)
+        return saves_.size(applicationIdentity_, slot);
+    case 148:
+        // prg32_save_delete(slot)
+        return saves_.remove(applicationIdentity_, slot);
+    case 149: {
+        // prg32_save_info(slot, prg32_save_info_t*): size, schema, sequence, timestamp as uint32_t.
+        constexpr uint32_t InfoBytes = 16;
+        if (!a1 || !guestBytes(a1, InfoBytes))
+            return SaveStore::ErrInvalid;
+        SaveStore::Info info;
+        const int result = saves_.info(applicationIdentity_, slot, info);
+        if (result == 0) {
+            cpu_.store32(a1, info.size, ok);
+            cpu_.store32(a1 + 4, info.schema, ok);
+            cpu_.store32(a1 + 8, info.sequence, ok);
+            cpu_.store32(a1 + 12, info.timestamp, ok);
+        }
+        return result;
+    }
+    case 150: {
+        // prg32_save_caps(prg32_save_caps_t*): slot_count, max_size, app_quota, app_used, free_bytes.
+        constexpr uint32_t CapsBytes = 20;
+        const uint32_t capsAddress = a0;
+        if (!capsAddress || !guestBytes(capsAddress, CapsBytes))
+            return SaveStore::ErrInvalid;
+        SaveStore::Caps caps;
+        const int result = saves_.caps(applicationIdentity_, caps);
+        if (result == 0) {
+            cpu_.store32(capsAddress, caps.slotCount, ok);
+            cpu_.store32(capsAddress + 4, caps.maxSize, ok);
+            cpu_.store32(capsAddress + 8, caps.appQuota, ok);
+            cpu_.store32(capsAddress + 12, caps.appUsed, ok);
+            cpu_.store32(capsAddress + 16, caps.freeBytes, ok);
+        }
+        return result;
+    }
+    default:
+        return SaveStore::ErrInvalid;
+    }
 }
 void Runtime::writeAbiTable() {
     size_t o = abiOffset_;
@@ -1453,11 +1643,38 @@ void Runtime::hostCallCore(uint32_t i) {
         // ABI #143 input_has_analog(): 1 while the host reports a controller stick.
         ret(analogAvailable_ ? 1 : 0);
         break;
+    case 144:
+    case 145:
+    case 146:
+    case 147:
+    case 148:
+    case 149:
+    case 150:
+        // ABI #144-#150 (ABI 1.9): save_write, save_read, save_exists, save_size, save_delete, save_info,
+        // save_caps.
+        ret(uint32_t(saveCall(i, a(0), a(1), a(2), a(3))));
+        break;
+    case 179: {
+        // ABI #179 read_key() (ABI 1.16): the oldest typed key, or 0.
+        uint16_t key = 0;
+        if (!keys_.empty()) {
+            key = keys_.front();
+            keys_.pop_front();
+        }
+        ret(key);
+        break;
+    }
+    case 180:
+        // ABI #180 read_mouse(prg32_mouse_t*) (ABI 1.16).
+        ret(readMouse(a(0)));
+        break;
     default:
+        // ABI #151-#178 (audio buses, scheduling, voices, MOD, mix, handles) return here first; with
+        // PRG32QT_FIRMWARE_AUDIO, FirmwareAudio's after-hook replaces the result with the engine's.
         ret(uint32_t(-1));
         break;
     }
-    // All synthetic ABI #0-#143 operations consume deterministic local ESP32-C6 profile time.
+    // All synthetic ABI #0-#180 operations consume deterministic local ESP32-C6 profile time.
     cpu_.chargeAbi(i, timingArguments);
 }
 } // namespace prg32
