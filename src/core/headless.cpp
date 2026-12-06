@@ -82,6 +82,10 @@ int main(int argc, char** argv) {
     prg32::Runtime r;
     AuditAudioSink audio;
     r.setAudioSink(&audio);
+    // An empty save store in memory, as a console with nothing saved yet: a cartridge's saves work during
+    // the run and are gone after it.
+    prg32::SaveStore saves;
+    r.setSaveStore(&saves);
 #ifdef PRG32QT_FIRMWARE_AUDIO
     // The PRG32 firmware's audio engine makes the sound (AuditAudioSink only counts).
     prg32::FirmwareAudio firmwareAudio;

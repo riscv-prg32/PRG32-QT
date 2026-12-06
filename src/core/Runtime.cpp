@@ -33,6 +33,18 @@ constexpr uint16_t PlatformOnGround = 1u << 0, PlatformHitLeft = 1u << 1, Platfo
 // PRG32_BTN_* input bits used by actor_step.
 constexpr uint32_t ButtonLeft = 1u << 0, ButtonRight = 1u << 1, ButtonUp = 1u << 2, ButtonDown = 1u << 3,
                    ButtonA = 1u << 4;
+// ABI 1.9 save calls (prg32_abi.json indices 144-150).
+constexpr uint32_t SaveCallWrite = 144;
+constexpr uint32_t SaveCallRead = 145;
+constexpr uint32_t SaveCallExists = 146;
+constexpr uint32_t SaveCallSize = 147;
+constexpr uint32_t SaveCallDelete = 148;
+constexpr uint32_t SaveCallInfo = 149;
+constexpr uint32_t SaveCallCaps = 150;
+// ABI #164 audio_mod_position() when no module plays.
+constexpr uint32_t NoModulePlaying = 0xffffffffu;
+// sizeof(prg32_mouse_t): int16_t dx, int16_t dy, int8_t wheel, uint8_t buttons (ABI #180).
+constexpr uint32_t MouseRecordBytes = 6;
 /** The firmware's digital axis: both directions together cancel, and neither is 0. */
 int32_t digitalAxis(uint32_t input, uint32_t negativeButton, uint32_t positiveButton) {
     int32_t axis = 0;
@@ -120,14 +132,149 @@ uint8_t Runtime::tileAt(uint8_t layer, int x, int y) const {
 uint8_t Runtime::tileFlagsAt(uint8_t layer, int x, int y) const {
     return tileFlags_[tileAt(layer, x, y)];
 }
+uint32_t Runtime::cancelOpposing(uint32_t input) {
+    if ((input & ButtonLeft) && (input & ButtonRight))
+        input &= ~(ButtonLeft | ButtonRight);
+    if ((input & ButtonUp) && (input & ButtonDown))
+        input &= ~(ButtonUp | ButtonDown);
+    return input;
+}
+bool Runtime::typeKeys(const std::vector<uint16_t>& keys, size_t& pending) {
+    // Whole or refused, never cut: the firmware checks for room for every key first.
+    if (keys.size() > TypedKeyQueueSize - typedKeys_.size()) {
+        pending = typedKeys_.size();
+        return false;
+    }
+    typedKeys_.insert(typedKeys_.end(), keys.begin(), keys.end());
+    pending = typedKeys_.size();
+    return true;
+}
+void Runtime::saveCall(uint32_t index) {
+    // Save ABI 1.9 (prg32_save.c): a0-a3 are the arguments, the result is an int in a0.
+    auto argument = [&](int number) { return cpu_.reg(10 + number); };
+    auto result = [&](int value) { cpu_.setReg(10, uint32_t(value)); };
+    // range_ok() in prg32_save.c, plus the guest-memory bound this interpreter can check.
+    auto guestRange = [&](uint32_t address, uint32_t size) {
+        if (size == 0)
+            return true;
+        const uint64_t start = uint64_t(address);
+        return address != 0 && start >= base_ && start + size <= uint64_t(base_) + mem_.size();
+    };
+    const uint32_t slot = argument(0);
+    if (slot >= SaveStore::SlotCount && index != SaveCallCaps) {
+        result(SaveErrorInvalid);
+        return;
+    }
+    bool ok = true;
+    switch (index) {
+    case SaveCallWrite: {
+        // prg32_save_write(slot, schema, data, size)
+        const uint32_t address = argument(2);
+        const uint32_t size = argument(3);
+        if (size > SaveStore::MaxSize || !guestRange(address, size)) {
+            result(SaveErrorInvalid);
+            return;
+        }
+        if (!saves_ || appId_.empty()) {
+            result(SaveErrorUnavailable);
+            return;
+        }
+        // size 0 may come with a NULL pointer: the save then holds no payload.
+        std::span<const uint8_t> payload;
+        if (size)
+            payload = std::span<const uint8_t>(mem_.data() + (address - base_), size);
+        result(saves_->write(appId_, slot, argument(1), payload));
+        return;
+    }
+    case SaveCallRead: {
+        // prg32_save_read(slot, buffer, capacity): TOO_SMALL copies nothing.
+        const uint32_t address = argument(1);
+        const uint32_t capacity = argument(2);
+        if (!guestRange(address, capacity)) {
+            result(SaveErrorInvalid);
+            return;
+        }
+        if (!saves_ || appId_.empty()) {
+            result(SaveErrorUnavailable);
+            return;
+        }
+        const std::vector<uint8_t>* stored = saves_->container(appId_, slot);
+        if (!stored) {
+            result(SaveErrorNotFound);
+            return;
+        }
+        const size_t length = stored->size() - SaveStore::HeaderSize;
+        if (length > capacity) {
+            result(SaveErrorTooSmall);
+            return;
+        }
+        std::copy(stored->begin() + SaveStore::HeaderSize, stored->end(), mem_.begin() + (address - base_));
+        result(int(length));
+        return;
+    }
+    default:
+        // #146-#150 share the checks below.
+        break;
+    }
+    if (index == SaveCallInfo && argument(1) == 0) {
+        result(SaveErrorInvalid);
+        return;
+    }
+    if (index == SaveCallCaps && argument(0) == 0) {
+        result(SaveErrorInvalid);
+        return;
+    }
+    if (!saves_ || appId_.empty()) {
+        result(SaveErrorUnavailable);
+        return;
+    }
+    if (index == SaveCallCaps) {
+        // prg32_save_caps_t: slot_count, max_size, app_quota, app_used, free_bytes (5 x uint32_t).
+        const uint32_t address = argument(0);
+        const uint32_t used = saves_->used();
+        const uint32_t fields[] = {SaveStore::SlotCount,
+                                   SaveStore::MaxSize,
+                                   SaveStore::AppQuota,
+                                   saves_->used(&appId_),
+                                   used < SaveStore::Capacity ? SaveStore::Capacity - used : 0u};
+        for (size_t field = 0; field < std::size(fields); ++field)
+            cpu_.store32(address + uint32_t(field * 4), fields[field], ok);
+        result(ok ? 0 : SaveErrorInvalid);
+        return;
+    }
+    if (index == SaveCallDelete) {
+        // prg32_save_delete(): 0, also when the slot was empty.
+        const int deleted = saves_->remove(appId_, slot);
+        result(deleted < 0 ? deleted : 0);
+        return;
+    }
+    const std::optional<SaveEntry> saved = saves_->entry(appId_, slot);
+    if (index == SaveCallExists) {
+        result(saved ? 1 : 0);
+        return;
+    }
+    if (!saved) {
+        result(SaveErrorNotFound);
+        return;
+    }
+    if (index == SaveCallSize) {
+        result(int(saved->size));
+        return;
+    }
+    // prg32_save_info_t: size, schema, sequence, timestamp (4 x uint32_t).
+    const uint32_t address = argument(1);
+    const uint32_t fields[] = {saved->size, saved->schema, saved->sequence, saved->timestamp};
+    for (size_t field = 0; field < std::size(fields); ++field)
+        cpu_.store32(address + uint32_t(field * 4), fields[field], ok);
+    result(ok ? 0 : SaveErrorInvalid);
+}
 bool Runtime::load(const Cartridge& c, std::string& e) {
     if (!c.isPortable()) {
         e = "PRG32-QT accepts portable ABI-table PRG32 cartridges only";
         return false;
     }
     // Like prg32_cart.c, a portable (v2-header) cartridge must name a compatible hash; 0 is not one.
-    if (c.abiHash() != CurrentAbiHash && c.abiHash() != CompatHash0 && c.abiHash() != CompatHash1 &&
-        c.abiHash() != CompatHash2 && c.abiHash() != CompatHash3) {
+    if (!abiHashCompatible(c.abiHash())) {
         e = "incompatible PRG32 ABI hash";
         return false;
     }
@@ -141,6 +288,9 @@ bool Runtime::load(const Cartridge& c, std::string& e) {
         return false;
     }
     cart_ = c;
+    // prg32_cart.c names the application at load; keys typed for the previous cartridge are dropped.
+    appId_ = SaveStore::applicationIdentity(c);
+    typedKeys_.clear();
     perf_ = {};
     activePerfCase_ = -1;
     base_ = c.header().loadAddr ? c.header().loadAddr : 0x40800000u;
@@ -198,7 +348,8 @@ bool Runtime::frame(uint32_t in, std::string& e) {
         }
         return true;
     }
-    input_ = in;
+    // One snapshot per frame, after the firmware's input rules: opposing directions cancel.
+    input_ = cancelOpposing(in);
     auto n = nowUs();
     if (lastAudioUs_)
         advanceAudio(double(n - lastAudioUs_) / 1000.0);
@@ -218,7 +369,8 @@ bool Runtime::frame(uint32_t in, std::string& e) {
 bool Runtime::debugStep(uint32_t in, std::string& e) {
     if (!loaded_)
         return false;
-    input_ = in;
+    // One snapshot per frame, after the firmware's input rules: opposing directions cancel.
+    input_ = cancelOpposing(in);
     if (debugPhase_ == DebugPhase::Idle) {
         if (!cpu_.beginCall(base_ + cart_.header().updateOffset, guestPtr(abiOffset_), e))
             return false;
@@ -1453,11 +1605,80 @@ void Runtime::hostCallCore(uint32_t i) {
         // ABI #143 input_has_analog(): 1 while the host reports a controller stick.
         ret(analogAvailable_ ? 1 : 0);
         break;
+    case 144:
+    case 145:
+    case 146:
+    case 147:
+    case 148:
+    case 149:
+    case 150:
+        saveCall(i);
+        break;
+    case 151:
+    case 152:
+    case 163:
+        // ABI #151 audio_set_bus_volume, #152 audio_set_channel_bus and #163 audio_mod_stop return void.
+        // Their features (audio_buses, audio_mod) are not provided, so nothing calls them; they do nothing.
+        break;
+    case 153:
+    case 154:
+    case 155:
+    case 159:
+    case 161:
+    case 172:
+        // Counts and the engine clock of features this host does not provide (audio_buses,
+        // audio_schedule, audio_voices, audio_handles): no voices, nothing lost, nothing playing.
+        ret(0);
+        break;
+    case 164:
+        // ABI #164 audio_mod_position(): 0xffffffff means that no module plays.
+        ret(NoModulePlaying);
+        break;
+    case 156:
+    case 157:
+    case 158:
+    case 160:
+    case 162:
+    case 165:
+    case 166:
+    case 167:
+    case 168:
+    case 169:
+    case 170:
+    case 171:
+    case 173:
+    case 174:
+    case 175:
+    case 176:
+    case 177:
+    case 178:
+        // ABI 1.11-1.15 audio calls whose features are not provided: each refuses with -1, the value those
+        // calls give for a full queue, a stale handle or a voice that did not start.
+        ret(uint32_t(-1));
+        break;
+    case 179: {
+        // ABI #179 read_key(): the oldest typed character, or PRG32_KEY_NONE (0); it never blocks.
+        uint16_t key = 0;
+        if (!typedKeys_.empty()) {
+            key = typedKeys_.front();
+            typedKeys_.pop_front();
+        }
+        ret(key);
+        break;
+    }
+    case 180:
+        // ABI #180 read_mouse(prg32_mouse_t*): no mouse, so *mouse (6 bytes) is zeroed and 0 returned.
+        if (a(0)) {
+            for (uint32_t byte = 0; byte < MouseRecordBytes; ++byte)
+                cpu_.store8(a(0) + byte, 0, ok);
+        }
+        ret(0);
+        break;
     default:
         ret(uint32_t(-1));
         break;
     }
-    // All synthetic ABI #0-#143 operations consume deterministic local ESP32-C6 profile time.
+    // All synthetic ABI #0-#180 operations consume deterministic local ESP32-C6 profile time.
     cpu_.chargeAbi(i, timingArguments);
 }
 } // namespace prg32

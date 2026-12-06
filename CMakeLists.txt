@@ -22,7 +22,8 @@ add_library(prg32qt_core
     src/core/PerformanceTiming.cpp
     src/core/RiscVDisassembler.cpp
     src/core/Rv32Cpu.cpp
-    src/core/Runtime.cpp)
+    src/core/Runtime.cpp
+    src/core/SaveStore.cpp)
 target_include_directories(prg32qt_core PUBLIC src/core)
 target_compile_definitions(prg32qt_core PUBLIC PRG32QT_VERSION="${PRG32QT_VERSION}")
 

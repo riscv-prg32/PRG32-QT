@@ -2,6 +2,42 @@
 
 PRG32-QT uses layered validation.
 
+## Phase E input trace, ABI 1.16 (2026-12-06)
+
+Apple Silicon macOS 26.6.2, Homebrew Qt for the desktop app, Qt 6.8.3 (aqtinstall) for iOS. PRG32 checkout
+`6e873e5`. The trace cartridge `build/input-trace/input-trace.prg32` was built from `tests/input_trace/trace.c`
+after the last change to that file. It needs `read_key` and has hash `0x61cd4735`.
+
+- `python3 -m prg32 qemu input-trace --port socket://127.0.0.1:8081 --slot cart5 --cartridge …` against the desktop
+  app (Debug build): 6 runs of 6 equal `tests/input_trace/default.expected.txt`, with 45 events and
+  `state cursor=(10,1) score=10 moves=11 blocked=1 submits=1 text='PRG32 ok' hash=0xa4a422dd`. The last three ran
+  while the Store certification below loaded the computer (load average about 8). This is the trace of QEMU and the
+  ESP32-C6 and ESP32-P4 boards.
+- Earlier runs where someone pressed keys in the app window got extra events from the keyboard. They show that
+  every source joins the register, not a fault of the protocol path. Leave the window alone during a trace.
+- Before this change, the same trace could not run: ABI 1.8 refused the cartridge's hash, HELLO had no `type` or
+  `saves`, and LEFT+RIGHT reached the cartridge as `003`.
+- iPhone 12 Pro Max (arm64), Release, signed by the team of the installed app and installed over it with
+  `devicectl`. The phone's loopback port 8081 was forwarded over USB with `iproxy 18081:8081` (libimobiledevice).
+  HELLO reported `upload, run, debug, performance, keys, saves, type` and `cart_abi_minor` 16. The trace to
+  `socket://127.0.0.1:18081 --slot cart5` (every slot on the phone was empty) gave the expected trace in 3 runs of 3.
+  The trace cartridge stays in the phone's `cart5`.
+- `tests/io_protocol_check.py tests/fixtures/Asteroids.prg32 --slot cart5` against the desktop app passed 43 cases
+  of 43. They include TYPE refusals and the full 32-key queue, and save import (short header, damaged CRC, resend
+  with flag bit 1), export in 960-byte pieces with the sequence check, list, and delete.
+- Saves persist across a restart: a container imported with SAVE_IMPORT was in `PRG32Saves/` after the app quit,
+  exported unchanged after relaunch, and its file was removed by SAVE_DELETE.
+- `scripts/build-macos.sh` steps (configure, build, CTest): 7 of 7 pass, `prg32qt_multiplayer` skipped (no server
+  set). The core tests add the 1.16 table and hashes, opposing-direction cancel, `prg32_read_key()`, the save calls,
+  and a container that matches `prg32sav.pack()` byte for byte (CRC `0x2b77a2df`).
+- `scripts/build-ios.sh` (device, unsigned and signed): `BUILD SUCCEEDED`.
+- Whole Store, 900 frames, Release headless runner with media verification and the input sweep: Accurate and
+  Unlimited both `catalog=38 passed=36 skipped_nonportable=2 failed=0`.
+- `clang-format` 23.1.6 `--dry-run --Werror` and `scripts/check-docs.py` pass.
+- Not run here: Windows, Linux, Raspberry Pi OS, Android, Android TV and Apple TV (no kits installed; CI builds
+  them), and the iOS simulator. No game controller was connected, so the cancel rule was checked for controllers
+  only in the core tests. Nobody checked audio by ear.
+
 ## iPhone multiplayer (2026-11-15)
 
 iPhone 12 Pro Max (arm64), PRG32-QT 0.4.1 built with Qt 6.8.3 for iOS (aqtinstall), Release, development-signed by

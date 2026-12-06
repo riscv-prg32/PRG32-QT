@@ -20,6 +20,18 @@ constexpr int MaximumChunk = 4 * 1024;
 constexpr int MaximumCartridgeBytes = 128 * 1024;
 /** PROTOCOL_UPLOAD_IDLE_MS in prg32_usb_protocol.c: an upload silent this long is cancelled. */
 constexpr int UploadIdleMs = 10000;
+/** PROTOCOL_SAVE_IMPORT_IDLE_MS: a save import silent this long is abandoned. */
+constexpr int SaveImportIdleMs = 10000;
+/** PROTOCOL_SAVE_CHUNK: container bytes in one SAVE_DATA piece. */
+constexpr quint32 SaveChunk = 960;
+/** PROTOCOL_SAVE_LIST_MAX: the firmware's 1024-byte transmit frame less 64 bytes of margin. */
+constexpr int SaveListMaximumJson = 1024 - 64;
+/** PRG32_TYPE_MAX_CHARS: characters one TYPE message may queue. */
+constexpr int MaximumTypeChars = 32;
+/** Header flag bit 0 of a reply: the final piece. */
+constexpr quint16 FlagFinal = 0x0001;
+/** Header flag bit 1 of a request: a resend after a lost reply. */
+constexpr quint16 FlagResend = 0x0002;
 constexpr int DefaultKeyHoldMs = 200;
 constexpr int MaximumKeyHoldMs = 60000;
 enum : quint8 {
@@ -34,8 +46,16 @@ enum : quint8 {
     WifiSet,
     WifiForget,
     Key,
+    SaveList,
+    SaveExport,
+    SaveImport,
+    SaveDelete,
+    AudioSelftest,
+    AudioStress,
+    Type,
     Status = 0x80,
-    ResultData = 0x81
+    ResultData = 0x81,
+    SaveData = 0x82
 };
 quint32 crc32(const QByteArray& bytes) {
     quint32 crc = 0xffffffffu;
@@ -99,6 +119,73 @@ QJsonObject helloRuntime(QJsonObject runtime) {
     runtime["cart_max_size"] = MaximumCartridgeBytes;
     return runtime;
 }
+/** json_u32() in prg32_usb_protocol.c: a number from 0 to 4294967295. */
+bool jsonU32(const QJsonObject& object, const char* name, quint32& value) {
+    const QJsonValue item = object.value(QLatin1String(name));
+    if (!item.isDouble() || item.toDouble() < 0 || item.toDouble() > 4294967295.0)
+        return false;
+    value = quint32(item.toDouble());
+    return true;
+}
+/** save_target(): a string `app` and a numeric `slot`. */
+bool saveTarget(const QJsonObject& request, std::string& app, quint32& slot) {
+    if (!request.value("app").isString())
+        return false;
+    app = request.value("app").toString().toStdString();
+    return jsonU32(request, "slot", slot);
+}
+/** save_error_text() in prg32_usb_protocol.c. */
+QString saveErrorText(int result) {
+    switch (result) {
+    case prg32::SaveErrorInvalid:
+        return QStringLiteral("invalid save request");
+    case prg32::SaveErrorNotFound:
+        return QStringLiteral("save not found");
+    case prg32::SaveErrorQuota:
+        return QStringLiteral("save quota exceeded");
+    case prg32::SaveErrorFull:
+        return QStringLiteral("save storage full");
+    case prg32::SaveErrorIo:
+        return QStringLiteral("save storage error");
+    default:
+        return QStringLiteral("save storage unavailable");
+    }
+}
+/** add_save_entry(): the fields SAVE_LIST and SAVE_IMPORT report for one save. */
+QJsonObject saveEntryJson(const prg32::SaveEntry& entry) {
+    return {{"app", QString::fromStdString(entry.app)},
+            {"slot", double(entry.slot)},
+            {"size", double(entry.size)},
+            {"schema", double(entry.schema)},
+            {"sequence", double(entry.sequence)},
+            {"timestamp", double(entry.timestamp)}};
+}
+/** prg32_input_type_char(): the key a byte types, or 0 when it cannot be typed. */
+quint16 typeChar(quint8 byte) {
+    constexpr quint8 FirstPrintable = 32;
+    constexpr quint8 LastPrintable = 126;
+    constexpr quint16 KeyBackspace = 8;
+    constexpr quint16 KeyTab = 9;
+    constexpr quint16 KeyEnter = 10;
+    constexpr quint16 KeyEscape = 27;
+    constexpr quint16 KeyDelete = 127;
+    if (byte >= FirstPrintable && byte <= LastPrintable)
+        return byte;
+    switch (byte) {
+    case '\n':
+        return KeyEnter;
+    case KeyBackspace:
+        return KeyBackspace;
+    case '\t':
+        return KeyTab;
+    case KeyEscape:
+        return KeyEscape;
+    case KeyDelete:
+        return KeyDelete;
+    default:
+        return 0;
+    }
+}
 } // namespace
 
 IoProtocolServer::IoProtocolServer(AppController* controller, QObject* parent)
@@ -125,6 +212,12 @@ IoProtocolServer::IoProtocolServer(AppController* controller, QObject* parent)
         if (uploadSlot_ >= 0)
             abandonUpload(QStringLiteral("UPLOAD TIMED OUT"));
     });
+    saveImportIdle_.setSingleShot(true);
+    saveImportIdle_.setInterval(SaveImportIdleMs);
+    connect(&saveImportIdle_, &QTimer::timeout, this, [this] {
+        if (saveImport_.active)
+            resetSaveImport();
+    });
     server_.listen(QHostAddress::LocalHost, 8081);
 }
 
@@ -142,6 +235,7 @@ void IoProtocolServer::process(QTcpSocket* socket, QByteArray& buffer) {
             return;
         const auto* header = reinterpret_cast<const uchar*>(buffer.constData());
         const quint8 version = header[8], type = header[9];
+        const quint16 flags = qFromLittleEndian<quint16>(header + 10);
         const quint32 requestId = qFromLittleEndian<quint32>(header + 12);
         const quint32 size = qFromLittleEndian<quint32>(header + 16);
         const quint32 checksum = qFromLittleEndian<quint32>(header + 20);
@@ -159,11 +253,12 @@ void IoProtocolServer::process(QTcpSocket* socket, QByteArray& buffer) {
             status(socket, requestId, false, QStringLiteral("payload checksum mismatch"));
             continue;
         }
-        handle(socket, type, requestId, payload);
+        handle(socket, type, flags, requestId, payload);
     }
 }
 
-void IoProtocolServer::handle(QTcpSocket* socket, quint8 type, quint32 requestId, const QByteArray& payload) {
+void IoProtocolServer::handle(
+    QTcpSocket* socket, quint8 type, quint16 flags, quint32 requestId, const QByteArray& payload) {
     if (type == Hello) {
         send(socket,
              Status,
@@ -171,7 +266,8 @@ void IoProtocolServer::handle(QTcpSocket* socket, quint8 type, quint32 requestId
              requestId,
              compact({{"ok", true},
                       {"protocol", "prg32-io-1.0"},
-                      {"capabilities", QJsonArray{"upload", "run", "debug", "performance", "keys"}},
+                      {"capabilities",
+                       QJsonArray{"upload", "run", "debug", "performance", "keys", "saves", "type"}},
                       {"keys", keyNames()},
                       {"debug_supported", true},
                       {"firmware", QStringLiteral("qt-" PRG32QT_VERSION)},
@@ -322,6 +418,26 @@ void IoProtocolServer::handle(QTcpSocket* socket, quint8 type, quint32 requestId
         handleKey(socket, requestId, payload);
         return;
     }
+    if (type == Type) {
+        handleType(socket, requestId, payload);
+        return;
+    }
+    if (type == SaveList) {
+        handleSaveList(socket, requestId, payload);
+        return;
+    }
+    if (type == SaveExport) {
+        handleSaveExport(socket, requestId, payload);
+        return;
+    }
+    if (type == SaveImport) {
+        handleSaveImport(socket, flags, requestId, payload);
+        return;
+    }
+    if (type == SaveDelete) {
+        handleSaveDelete(socket, requestId, payload);
+        return;
+    }
     if (type == WifiScan || type == WifiSet || type == WifiForget) {
         status(socket, requestId, false, QStringLiteral("Wi-Fi is not available in this build"));
         return;
@@ -384,6 +500,237 @@ void IoProtocolServer::handleKey(QTcpSocket* socket, quint32 requestId, const QB
             active.append(entry.name);
     }
     send(socket, Status, 1, requestId, compact({{"ok", true}, {"active", active}}));
+}
+
+void IoProtocolServer::handleType(QTcpSocket* socket, quint32 requestId, const QByteArray& payload) {
+    // handle_type() and prg32_type_request_apply(): every character is checked before any is queued.
+    if (uploadSlot_ >= 0) {
+        status(socket, requestId, false, QStringLiteral("upload in progress"));
+        return;
+    }
+    QJsonParseError parseError;
+    const QJsonDocument document = QJsonDocument::fromJson(payload, &parseError);
+    if (parseError.error != QJsonParseError::NoError || !document.isObject()) {
+        status(socket, requestId, false, QStringLiteral("invalid type request"));
+        return;
+    }
+    const QJsonValue textValue = document.object().value("text");
+    const QByteArray text = textValue.toString().toUtf8();
+    if (!textValue.isString() || text.isEmpty()) {
+        status(socket, requestId, false, QStringLiteral("missing text"));
+        return;
+    }
+    if (text.size() > MaximumTypeChars) {
+        status(socket, requestId, false, QStringLiteral("text too long"));
+        return;
+    }
+    std::vector<uint16_t> keys;
+    keys.reserve(size_t(text.size()));
+    for (const char character : text) {
+        const quint8 byte = quint8(character);
+        const quint16 key = typeChar(byte);
+        if (key == 0) {
+            status(socket,
+                   requestId,
+                   false,
+                   QStringLiteral("cannot type character 0x%1").arg(byte, 2, 16, QLatin1Char('0')));
+            return;
+        }
+        keys.push_back(key);
+    }
+    size_t pending = 0;
+    if (!controller_->typeKeys(keys, pending)) {
+        status(socket, requestId, false, QStringLiteral("typed keys not read yet"));
+        return;
+    }
+    send(socket,
+         Status,
+         FlagFinal,
+         requestId,
+         compact({{"ok", true}, {"typed", int(keys.size())}, {"pending", int(pending)}}));
+}
+
+void IoProtocolServer::handleSaveList(QTcpSocket* socket, quint32 requestId, const QByteArray& payload) {
+    QJsonObject request;
+    quint32 start = 0;
+    if (!payload.isEmpty()) {
+        const QJsonDocument document = QJsonDocument::fromJson(payload);
+        if (!document.isObject()) {
+            status(socket, requestId, false, QStringLiteral("invalid save request"));
+            return;
+        }
+        request = document.object();
+        if (request.contains("start") && !jsonU32(request, "start", start)) {
+            status(socket, requestId, false, QStringLiteral("invalid save request"));
+            return;
+        }
+    }
+    const QString filter = request.value("app").toString();
+    const bool filtered = request.value("app").isString();
+    prg32::SaveStore& saves = controller_->saves();
+    const std::vector<prg32::SaveEntry> entries = saves.list();
+    QJsonObject reply{{"ok", true},
+                      {"count", double(entries.size())},
+                      {"capacity", double(prg32::SaveStore::Capacity)},
+                      {"used", double(saves.used())},
+                      {"slots", double(prg32::SaveStore::SlotCount)},
+                      {"max_size", double(prg32::SaveStore::MaxSize)},
+                      {"app_quota", double(prg32::SaveStore::AppQuota)}};
+    QJsonArray list;
+    for (quint32 index = start; index < quint32(entries.size()); ++index) {
+        const prg32::SaveEntry& entry = entries[index];
+        if (filtered && filter != QString::fromStdString(entry.app))
+            continue;
+        list.append(saveEntryJson(entry));
+        reply["saves"] = list;
+        // As many saves as fit in one firmware frame; "next" names where the next page starts.
+        if (compact(reply).size() > SaveListMaximumJson) {
+            list.removeLast();
+            reply["next"] = double(index);
+            break;
+        }
+    }
+    reply["saves"] = list;
+    send(socket, Status, FlagFinal, requestId, compact(reply));
+}
+
+void IoProtocolServer::handleSaveExport(QTcpSocket* socket, quint32 requestId, const QByteArray& payload) {
+    const QJsonObject request = QJsonDocument::fromJson(payload).object();
+    std::string app;
+    quint32 slot = 0;
+    quint32 offset = 0;
+    quint32 sequence = 0;
+    const bool wantSequence = request.contains("sequence");
+    if (!saveTarget(request, app, slot) ||
+        (request.contains("offset") && !jsonU32(request, "offset", offset)) ||
+        (wantSequence && !jsonU32(request, "sequence", sequence)) || !prg32::SaveStore::validAppId(app) ||
+        slot >= prg32::SaveStore::SlotCount) {
+        status(socket, requestId, false, QStringLiteral("invalid save request"));
+        return;
+    }
+    const std::vector<uint8_t>* container = controller_->saves().container(app, slot);
+    if (!container) {
+        status(socket, requestId, false, saveErrorText(prg32::SaveErrorNotFound));
+        return;
+    }
+    const prg32::SaveEntry entry = *controller_->saves().entry(app, slot);
+    const quint32 total = quint32(container->size());
+    if (offset > total) {
+        status(socket, requestId, false, saveErrorText(prg32::SaveErrorInvalid));
+        return;
+    }
+    if (wantSequence && entry.sequence != sequence) {
+        status(socket, requestId, false, QStringLiteral("save changed during export"));
+        return;
+    }
+    // SAVE_DATA: little-endian offset, total container size and sequence, then up to 960 bytes.
+    const quint32 length = qMin(SaveChunk, total - offset);
+    constexpr int PrefixSize = 3 * int(sizeof(quint32));
+    QByteArray frame(PrefixSize, Qt::Uninitialized);
+    auto* prefix = reinterpret_cast<uchar*>(frame.data());
+    qToLittleEndian<quint32>(offset, prefix);
+    qToLittleEndian<quint32>(total, prefix + sizeof(quint32));
+    qToLittleEndian<quint32>(entry.sequence, prefix + 2 * sizeof(quint32));
+    frame.append(reinterpret_cast<const char*>(container->data() + offset), int(length));
+    send(socket, SaveData, offset + length == total ? FlagFinal : 0, requestId, frame);
+}
+
+void IoProtocolServer::resetSaveImport() {
+    saveImportIdle_.stop();
+    saveImport_ = PendingSaveImport{};
+}
+
+void IoProtocolServer::sendImportProgress(QTcpSocket* socket, quint32 requestId) {
+    QJsonObject reply{
+        {"ok", true}, {"received", double(saveImport_.buffer.size())}, {"total", double(saveImport_.total)}};
+    if (saveImport_.done)
+        reply["stored"] = saveEntryJson(saveImport_.stored);
+    send(socket, Status, FlagFinal, requestId, compact(reply));
+}
+
+void IoProtocolServer::handleSaveImport(QTcpSocket* socket,
+                                        quint16 flags,
+                                        quint32 requestId,
+                                        const QByteArray& payload) {
+    // handle_save_import(): uint32 offset, then 1 to 4096 bytes of a `.prg32sav` container.
+    if (payload.size() <= int(sizeof(quint32)) || payload.size() - int(sizeof(quint32)) > MaximumChunk) {
+        status(socket, requestId, false, QStringLiteral("invalid save chunk"));
+        return;
+    }
+    const quint32 offset = qFromLittleEndian<quint32>(reinterpret_cast<const uchar*>(payload.constData()));
+    const QByteArray data = payload.mid(int(sizeof(quint32)));
+    const quint32 chunkCrc = crc32(data);
+    // A host that lost a reply resends the same chunk with FLAG_RESEND: answer it again, store nothing.
+    if ((flags & FlagResend) && (saveImport_.active || saveImport_.done) &&
+        quint64(offset) + quint64(data.size()) == quint64(saveImport_.buffer.size()) &&
+        chunkCrc == saveImport_.lastChunkCrc) {
+        if (saveImport_.active)
+            saveImportIdle_.start();
+        sendImportProgress(socket, requestId);
+        return;
+    }
+    if (offset == 0) {
+        resetSaveImport();
+        const auto* bytes = reinterpret_cast<const uint8_t*>(data.constData());
+        const char* why =
+            data.size() < int(prg32::SaveStore::HeaderSize)
+                ? "first save chunk must hold the 112-byte header"
+                : prg32::SaveStore::checkHeader(std::span<const uint8_t>(bytes, size_t(data.size())));
+        if (why) {
+            status(socket, requestId, false, QString::fromLatin1(why));
+            return;
+        }
+        // The payload length field at container offset 12.
+        constexpr int LengthOffset = 12;
+        const quint32 length =
+            qFromLittleEndian<quint32>(reinterpret_cast<const uchar*>(data.constData()) + LengthOffset);
+        saveImport_.total = prg32::SaveStore::HeaderSize + length;
+        saveImport_.active = true;
+    } else if (!saveImport_.active) {
+        status(socket, requestId, false, QStringLiteral("no save import in progress"));
+        return;
+    }
+    if (offset != quint32(saveImport_.buffer.size()) ||
+        quint32(data.size()) > saveImport_.total - quint32(saveImport_.buffer.size())) {
+        // Nothing is stored before the last chunk, so a bad chunk only ends the import.
+        resetSaveImport();
+        status(socket, requestId, false, QStringLiteral("out-of-order save chunk"));
+        return;
+    }
+    saveImport_.buffer.append(data);
+    saveImport_.lastChunkCrc = chunkCrc;
+    saveImportIdle_.start();
+    if (quint32(saveImport_.buffer.size()) < saveImport_.total) {
+        sendImportProgress(socket, requestId);
+        return;
+    }
+    saveImportIdle_.stop();
+    saveImport_.active = false;
+    const char* why = nullptr;
+    const auto* bytes = reinterpret_cast<const uint8_t*>(saveImport_.buffer.constData());
+    const int result = controller_->saves().import(
+        std::span<const uint8_t>(bytes, size_t(saveImport_.buffer.size())), saveImport_.stored, why);
+    if (result != 0) {
+        const QString reason = why ? QString::fromLatin1(why) : saveErrorText(result);
+        resetSaveImport();
+        status(socket, requestId, false, reason);
+        return;
+    }
+    saveImport_.done = true;
+    sendImportProgress(socket, requestId);
+}
+
+void IoProtocolServer::handleSaveDelete(QTcpSocket* socket, quint32 requestId, const QByteArray& payload) {
+    const QJsonObject request = QJsonDocument::fromJson(payload).object();
+    std::string app;
+    quint32 slot = 0;
+    const int result = saveTarget(request, app, slot) ? controller_->saves().remove(app, slot)
+                                                      : int(prg32::SaveErrorInvalid);
+    if (result < 0) {
+        status(socket, requestId, false, saveErrorText(result));
+        return;
+    }
+    send(socket, Status, FlagFinal, requestId, compact({{"ok", true}, {"deleted", result == 1}}));
 }
 
 void IoProtocolServer::abandonUpload(const QString& reason) {

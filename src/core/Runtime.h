@@ -6,16 +6,21 @@
 #include "Framebuffer.h"
 #include "Multiplayer.h"
 #include "Rv32Cpu.h"
+#include "SaveStore.h"
 #include <array>
 #include <chrono>
 #include <cstdint>
+#include <deque>
 #include <functional>
 #include <optional>
 #include <string>
 #include <unordered_map>
 #include <vector>
 namespace prg32 {
-/** Owns one cartridge execution session and implements all 144 entries of the PRG32 ABI 1.8 table. */
+/**
+ * Owns one cartridge execution session and installs all 181 entries of the PRG32 ABI 1.16 table.
+ * Entries whose features are not in ProvidedFeatures return a neutral value (see hostCallCore()).
+ */
 class Runtime {
   public:
     struct PerfCase {
@@ -35,19 +40,61 @@ class Runtime {
         std::string game, player;
         uint32_t score;
     };
-    static constexpr uint32_t CurrentAbiHash = 0x71b93e23u, CompatHash0 = 0x006427c2u,
-                              CompatHash1 = 0x6be6e8d0u, CompatHash2 = 0x260f6136u, CompatHash3 = 0xb3845925u,
-                              HostBase = 0xf0000000u;
-    /** Entries in the installed ABI table: the count of prg32/abi/prg32_abi.json in firmware ABI 1.8. */
-    static constexpr uint32_t AbiFunctionCount = 144u;
+    /** Hash of the installed table: PRG32_ABI_HASH of firmware ABI 1.16 (prg32_abi_hash.h). */
+    static constexpr uint32_t CurrentAbiHash = 0x61cd4735u;
+    /**
+     * Hashes of earlier tables that are unchanged prefixes of this one, in PRG32_ABI_COMPAT_HASH_0..11
+     * order: 1.5 (133 entries), 1.6, 1.6 and 1.7 as void records, 1.8 (0x71b93e23), then 1.9 to 1.15.
+     */
+    static constexpr std::array<uint32_t, 12> CompatibleAbiHashes = {0x006427c2u,
+                                                                     0x6be6e8d0u,
+                                                                     0x260f6136u,
+                                                                     0xb3845925u,
+                                                                     0x71b93e23u,
+                                                                     0x37657de4u,
+                                                                     0x0c8e97eau,
+                                                                     0xa54883e7u,
+                                                                     0x544d8242u,
+                                                                     0x22f1daaeu,
+                                                                     0xe9738f6cu,
+                                                                     0x202d7587u};
+    static constexpr uint32_t HostBase = 0xf0000000u;
+    /** Entries in the installed ABI table: the count of prg32/abi/prg32_abi.json in firmware ABI 1.16. */
+    static constexpr uint32_t AbiFunctionCount = 181u;
     /** Minor version of the installed ABI table. */
-    static constexpr uint16_t AbiMinorVersion = 8u;
+    static constexpr uint16_t AbiMinorVersion = 16u;
     static constexpr uint32_t FeatureAudio = 1u << 0, FeatureWifi = 1u << 1, FeatureMultiplayer = 1u << 2,
                               FeatureMetrics = 1u << 3, FeatureAudioPlus = 1u << 4, FeatureKeyboard = 1u << 5,
                               FeatureTilemap = 1u << 6, FeaturePlatformer = 1u << 7, FeatureSprites = 1u << 8;
+    /** PRG32_FEATURE_SAVES: the save calls #144-#150 (ABI 1.9). */
+    static constexpr uint32_t FeatureSaves = 1u << 9;
+    /** PRG32_FEATURE_READ_KEY: prg32_read_key(), call #179 (ABI 1.16). */
+    static constexpr uint32_t FeatureReadKey = 1u << 19;
+    /**
+     * Features this host implements. The audio entries #151-#178 (features audio_buses to audio_handles)
+     * and prg32_read_mouse() #180 are installed so the table matches ABI 1.16, but their feature bits
+     * are not set, so a cartridge that requires them is refused at load.
+     */
     static constexpr uint32_t ProvidedFeatures = FeatureAudio | FeatureMultiplayer | FeatureMetrics |
                                                  FeatureAudioPlus | FeatureTilemap | FeaturePlatformer |
-                                                 FeatureSprites;
+                                                 FeatureSprites | FeatureSaves | FeatureReadKey;
+    /** Typed keys that can wait for prg32_read_key(): PRG32_INPUT_KEY_QUEUE in the firmware. */
+    static constexpr size_t TypedKeyQueueSize = 32;
+    /** True when a v2 cartridge header names this table or one of its compatible prefixes. */
+    static constexpr bool abiHashCompatible(uint32_t hash) {
+        if (hash == CurrentAbiHash)
+            return true;
+        for (const uint32_t compatible : CompatibleAbiHashes) {
+            if (hash == compatible)
+                return true;
+        }
+        return false;
+    }
+    /**
+     * The firmware's prg32_input_cancel_opposing(): LEFT with RIGHT reads as neither, UP with DOWN reads
+     * as neither, whichever sources pressed them; a diagonal stays.
+     */
+    static uint32_t cancelOpposing(uint32_t input);
     /** Validate compatibility, allocate guest memory, and install the synthetic ABI table. */
     bool load(const Cartridge&, std::string&);
     /** Invoke the cartridge initialization entry point. */
@@ -165,6 +212,29 @@ class Runtime {
     }
     /** The firmware's axis mapping: cut the deadzone out of a -127..127 tilt and rescale the rest. */
     static int32_t stickAxis(int tilt);
+    /**
+     * Use this store for the save calls #144-#150. Without one they return PRG32_SAVE_ERR_UNAVAILABLE.
+     * The store must outlive the runtime or be replaced with nullptr first.
+     */
+    void setSaveStore(SaveStore* store) {
+        saves_ = store;
+    }
+    /** The application identity of the loaded cartridge, used to name its saves; empty before a load. */
+    const std::string& applicationId() const {
+        return appId_;
+    }
+    /**
+     * Queue typed characters for prg32_read_key() #179, all of them or none: the firmware's
+     * prg32_key_push_all(). Keys typed before a cartridge loads are dropped by load().
+     * @param keys PRG32 key values (32-126, or 8, 9, 10, 27, 127).
+     * @param pending receives the keys waiting afterwards.
+     * @return false, with nothing queued, when the queue has too little room.
+     */
+    bool typeKeys(const std::vector<uint16_t>& keys, size_t& pending);
+    /** Keys waiting for prg32_read_key(). */
+    size_t typedKeysPending() const {
+        return typedKeys_.size();
+    }
     /** Select the cartridge-visible performance profile. Accurate ESP32-C6 timing is the default. */
     void setPerformanceMode(PerformanceMode mode) {
         performanceMode_ = mode;
@@ -191,6 +261,8 @@ class Runtime {
     void hostCall(uint32_t);
     void hostCallCore(uint32_t);
     uint32_t performanceCall(uint32_t, uint32_t, uint32_t);
+    /** The save calls #144-#150 of ABI 1.9 (PRG32 docs/software/save_abi.md). */
+    void saveCall(uint32_t index);
     uint32_t guestPtr(uint32_t off) const {
         return base_ + off;
     }
@@ -259,6 +331,11 @@ class Runtime {
     uint32_t rng_ = 0x12345678u;
     AudioSink* audio_ = nullptr;
     MultiplayerService* multiplayer_ = nullptr;
+    SaveStore* saves_ = nullptr;
+    /** Identity of the loaded cartridge's application (SaveStore::applicationIdentity()). */
+    std::string appId_;
+    /** Characters typed for prg32_read_key(), oldest first, at most TypedKeyQueueSize. */
+    std::deque<uint16_t> typedKeys_;
     RGBState led_{};
     uint8_t masterVolume_ = 220;
     std::array<uint8_t, 8> channelVolumes_{};

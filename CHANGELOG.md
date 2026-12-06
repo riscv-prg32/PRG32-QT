@@ -4,6 +4,24 @@ All notable changes to PRG32-QT will be documented here. The project follows Sem
 
 ## [Unreleased]
 
+- PRG32 ABI 1.16 (hash `0x61cd4735`, 181 entries; Phase E input trace). The loader accepts every hash of the
+  firmware's `prg32_abi_hash.h`, from ABI 1.5 to 1.15. Two features are new: **saves** (ABI 1.9, calls #144 to #150,
+  `1 << 9`) and **read_key** (ABI 1.16, `prg32_read_key()` #179, `1 << 19`). The audio calls of ABI 1.10 to 1.15
+  (#151 to #178) and `prg32_read_mouse()` (#180) are installed with neutral results but not advertised, so a
+  cartridge that requires them is still refused.
+- Saves follow the firmware's limits, errors and `.prg32sav` containers. Each save is kept as its own file under
+  `PRG32Saves/` in the app data folder. An application is named as the console names it: META `id`, or `name:`
+  and the header name. The headless runner gives each run an empty store in memory.
+- Device protocol: HELLO lists `saves` and `type`, and the server accepts TYPE (0x12), SAVE_LIST, SAVE_EXPORT,
+  SAVE_IMPORT and SAVE_DELETE with the firmware's replies and error texts. So
+  `python3 -m prg32 qemu input-trace --port socket://127.0.0.1:8081` from PRG32 gives the trace of the firmware
+  targets.
+- Input rules of PRG32 Phase E: LEFT with RIGHT and UP with DOWN cancel before the cartridge reads the frame's
+  snapshot (`prg32_input_cancel_opposing()`). A KEY press stays down until its hold has passed and two frames have
+  read it. Before, both directions of a pair reached `prg32_input_read()`, and a short press could be read in only
+  one frame.
+- `tests/io_protocol_check.py` checks TYPE and the save messages, and takes `--slot`.
+
 - `/api/runtime` reports `multiplayer`: the server in use, whether it was found on the local network, the local
   server setting, the player ID (0 until admitted) and the live peer count.
 - `--cartridge` accepts a path relative to the app's Documents folder, and a cartridge given at launch opens the

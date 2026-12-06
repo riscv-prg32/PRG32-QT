@@ -26,11 +26,36 @@ returning to normal frame execution.
 
 ### Synthetic ABI
 
-The runtime installs the PRG32 ABI 1.8 table in guest-visible memory and maps 144 ABI entries to synthetic host-call addresses. Current ABI hash `0x71b93e23` and documented compatible hashes `0x006427c2`, `0x6be6e8d0`, `0x260f6136`, and `0xb3845925` are accepted.
+The runtime installs the PRG32 ABI 1.16 table in guest-visible memory and maps 181 ABI entries to synthetic
+host-call addresses. Current ABI hash `0x61cd4735` is accepted, and so are the compatible hashes of firmware
+`prg32_abi_hash.h`: `0x006427c2`, `0x6be6e8d0`, `0x260f6136`, `0xb3845925`, `0x71b93e23` (ABI 1.8), `0x37657de4`,
+`0x0c8e97ea`, `0xa54883e7`, `0x544d8242`, `0x22f1daae`, `0xe9738f6c`, and `0x202d7587` (ABI 1.15), each an unchanged
+prefix of the 1.16 table (`Runtime::abiHashCompatible()`).
 
 The provided feature mask intentionally includes only implemented public PRG32 services: audio, multiplayer,
-metrics, extended audio, tile maps, platform helpers, and sprites. Wi-Fi and keyboard/text-input services keep
-safe unavailable/stub semantics and are not advertised.
+metrics, extended audio, tile maps, platform helpers, sprites, saves, and read_key. Wi-Fi and the keyboard/text-input
+screens keep safe unavailable/stub semantics and are not advertised. The audio entries of ABI 1.10 to 1.15 (#151 to
+#178) and `prg32_read_mouse()` (#180) exist only so the table has the 1.16 layout; their features are not
+advertised, so the loader refuses a cartridge that requires them.
+
+### Saves and typed keys
+
+`SaveStore` (`src/core/SaveStore.*`) implements save ABI 1.9 without Qt: it holds each save as its `.prg32sav`
+container, applies the firmware's slot, size, quota and room limits, gives every write the next sequence number,
+and names an application with a port of the firmware's META scanner. `AppController` restores the containers from
+`PRG32Saves/` in the app data folder at start-up and installs a persistence hook that writes each save to its own
+file (`QSaveFile`) before the store accepts it; a failed write returns `PRG32_SAVE_ERR_IO` and keeps the old save.
+The device protocol's SAVE_LIST, SAVE_EXPORT, SAVE_IMPORT and SAVE_DELETE messages work on the same store.
+
+`Runtime` keeps the typed-key queue of `prg32_read_key()`: 32 keys, filled whole or not at all by the TYPE message,
+emptied when a cartridge loads.
+
+### Input rules
+
+`Runtime::frame()` stores the frame's input once, after `Runtime::cancelOpposing()` (the firmware's
+`prg32_input_cancel_opposing()`), so the register, the menu and player reads, and the digital axes all see the
+same snapshot. `AppController` keeps a remote (KEY) press down until its hold time has passed and two frames have
+read it, as the firmware's remote key table does.
 
 ### Multiplayer
 
