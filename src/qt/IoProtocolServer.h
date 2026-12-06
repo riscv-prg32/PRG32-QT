@@ -2,6 +2,7 @@
 
 #include "SaveStore.h"
 #include <QByteArray>
+#include <QElapsedTimer>
 #include <QObject>
 #include <QPointer>
 #include <QTcpServer>
@@ -68,4 +69,6 @@ class IoProtocolServer : public QObject {
     PendingSaveImport saveImport_;
     /** Abandons a save import whose chunks stop for the firmware's PROTOCOL_SAVE_IMPORT_IDLE_MS. */
     QTimer saveImportIdle_;
+    /** Started with the listener: HELLO `runtime.uptime_ms`. */
+    QElapsedTimer started_;
 };

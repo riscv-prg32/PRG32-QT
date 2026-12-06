@@ -2,6 +2,31 @@
 
 PRG32-QT uses layered validation.
 
+## Phase F save store: busy interval, equal-write skip, atomic files (2026-12-07)
+
+The save store follows PRG32 `development` `2c75b69` (Phase F increments 3 to 14): `PRG32_SAVE_ERR_BUSY`, feature
+`1 << 21`, equal writes and imports skipped, SAVE_LIST `store`, HELLO `uptime_ms`/`reset_reason`, and `SaveFiles`.
+Apple M4 Max, macOS 26. Details and records:
+[evidence/phase-f-saves-2026-12-07](evidence/phase-f-saves-2026-12-07/checks.md).
+
+- macOS app with Homebrew Qt 6 (`QT_ROOT=/opt/homebrew scripts/build-macos.sh`, `build-macos-saves`): CTest 8 of 8
+  (multiplayer skipped, no server named), including the new `prg32qt_save_files` and the golden `save_skip` and
+  `save_interval` ports in `prg32qt_core`. The Qt 6.8.3 kit in `~/Qt` still does not link on macOS 26 (AGL).
+- iOS: `scripts/build-ios.sh`, arm64 Release, unsigned: `BUILD SUCCEEDED`. Not installed on a device.
+- Linux core: Ubuntu 24.04 arm64 container, GCC 13.3, Release, `-Wall -Wextra`: CTest 4 of 4; the only warning is
+  an existing unused `rs1` in `Rv32Cpu.cpp`.
+- `clang-format` 18.1.8 (CI's version) and 23.1.7 dry runs and `scripts/check-docs.py` pass.
+- PRG32 `save-matrix` between PRG32-QT (`socket://127.0.0.1:8081`) and the QEMU ESP32-C3 machine
+  (`socket://127.0.0.1:5555`), both orders: 2 of 2 directed transfers equal each time. An equal import kept its
+  sequence and counted `skipped`; a save exported byte-identical after an app restart.
+- Whole Store, Release headless runner (`build-core-saves`), 900 frames, media verification and input sweep, one
+  shared package cache: Accurate and Unlimited both `catalog=38 passed=36 skipped_nonportable=2 failed=0`
+  (`space_invaders`, `terraforge` non-portable). Accurate graphics and audio counts are identical to the 2026-12-06
+  certification for all 36; 9 Unlimited rows differ slightly, as wall-clock-paced Unlimited runs do. A first run
+  with the unoptimized app-build runner timed out on Pompeii (120 s for 900 frames). No listening check.
+- Not built here: Windows, Linux Qt app, Raspberry Pi OS, Android, Android TV (no Android Qt kit) and Apple TV (no
+  tvOS Qt kit); CI builds them. The boards and the QEMU ESP32-C6 machine were not part of the matrix.
+
 ## `development`: Phase E merged with the firmware audio engine and interpreter work (2026-12-06)
 
 `development` was created from `main` (pull request #6, Phase E) and merged with `iphone-multiplayer-check`. Where

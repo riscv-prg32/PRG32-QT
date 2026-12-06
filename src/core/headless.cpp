@@ -69,7 +69,8 @@ uint64_t framebufferHash(const std::vector<uint16_t>& pixels) {
 
 /**
  * Keep `saves` in `directory` as the app keeps them in PRG32Saves/: one `.prg32sav` container per save, named
- * `<application identity in hexadecimal>-<slot>.prg32sav`. Containers already there are read first.
+ * `<application identity in hexadecimal>-<slot>.prg32sav`. Containers already there are read first; damaged
+ * ones are reported and skipped.
  */
 void useSaveDirectory(prg32::SaveStore& saves, const std::filesystem::path& directory) {
     std::error_code error;
@@ -82,24 +83,38 @@ void useSaveDirectory(prg32::SaveStore& saves, const std::filesystem::path& dire
         if (const char* reason = saves.restore(container))
             std::cerr << "save " << file.path().filename().string() << " ignored: " << reason << "\n";
     }
-    saves.setPersist([directory](
-                         const std::string& app, uint32_t slot, const std::vector<uint8_t>* container) {
-        std::string name;
-        for (const char character : app) {
-            constexpr char HexDigits[] = "0123456789abcdef";
-            constexpr unsigned NibbleBits = 4;
-            constexpr unsigned NibbleMask = 0xf;
-            name.push_back(HexDigits[uint8_t(character) >> NibbleBits]);
-            name.push_back(HexDigits[uint8_t(character) & NibbleMask]);
-        }
-        const std::filesystem::path path = directory / (name + "-" + std::to_string(slot) + ".prg32sav");
-        std::error_code removeError;
-        if (!container)
-            return std::filesystem::remove(path, removeError) || !removeError;
-        std::ofstream output(path, std::ios::binary | std::ios::trunc);
-        output.write(reinterpret_cast<const char*>(container->data()), std::streamsize(container->size()));
-        return bool(output);
-    });
+    saves.setPersist(
+        [directory](const std::string& app, uint32_t slot, const std::vector<uint8_t>* container) {
+            std::string name;
+            for (const char character : app) {
+                constexpr char HexDigits[] = "0123456789abcdef";
+                constexpr unsigned NibbleBits = 4;
+                constexpr unsigned NibbleMask = 0xf;
+                name.push_back(HexDigits[uint8_t(character) >> NibbleBits]);
+                name.push_back(HexDigits[uint8_t(character) & NibbleMask]);
+            }
+            const std::filesystem::path path = directory / (name + "-" + std::to_string(slot) + ".prg32sav");
+            std::error_code removeError;
+            if (!container)
+                return std::filesystem::remove(path, removeError) || !removeError;
+            // Written whole to a temporary file next to it, then renamed over it, so an interrupted run
+            // leaves the old or the new save. The temporary name does not end in .prg32sav, so it is never
+            // loaded. (The app's SaveFiles also flushes the file to the disk before the rename; this test
+            // runner relies on the operating system's buffers.)
+            std::filesystem::path temporary = path;
+            temporary += ".tmp";
+            {
+                std::ofstream output(temporary, std::ios::binary | std::ios::trunc);
+                output.write(reinterpret_cast<const char*>(container->data()),
+                             std::streamsize(container->size()));
+                output.flush();
+                if (!output)
+                    return false;
+            }
+            std::error_code renameError;
+            std::filesystem::rename(temporary, path, renameError);
+            return !renameError;
+        });
 }
 
 int main(int argc, char** argv) {
