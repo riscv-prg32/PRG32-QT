@@ -17,36 +17,6 @@ uint64_t VirtualClock::nanoseconds() const {
     return wholeNanoseconds + remainderNanoseconds;
 }
 
-uint32_t esp32C6InstructionCycles(InstructionTimingClass timingClass) {
-    switch (timingClass) {
-    case InstructionTimingClass::Alu:
-        return 1;
-    case InstructionTimingClass::Shift:
-        return 2;
-    case InstructionTimingClass::BranchNotTaken:
-        return 1;
-    case InstructionTimingClass::BranchTaken:
-        return 3;
-    case InstructionTimingClass::Jump:
-        return 3;
-    case InstructionTimingClass::Load:
-        return 3;
-    case InstructionTimingClass::Store:
-        return 2;
-    case InstructionTimingClass::Multiply:
-        return 4;
-    case InstructionTimingClass::Divide:
-        return 16;
-    case InstructionTimingClass::Atomic:
-        return 8;
-    case InstructionTimingClass::Csr:
-        return 2;
-    case InstructionTimingClass::Fence:
-        return 1;
-    }
-    return 1;
-}
-
 uint64_t esp32C6AbiCycles(uint32_t call, const uint32_t arguments[8]) {
     constexpr uint64_t Base = 120;
     constexpr uint64_t Pixel = 5;

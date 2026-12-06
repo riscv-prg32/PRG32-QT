@@ -42,7 +42,17 @@ class Framebuffer {
 
   private:
     void glyph(int, int, char, uint16_t, uint16_t);
+    /** The exhaustive nearest-palette search that nearest() caches. */
+    uint8_t searchNearest(uint16_t) const;
     std::vector<uint8_t> indices_;
     std::array<uint16_t, 256> palette_{};
+    /**
+     * nearest() results by RGB565 colour: bits 31..8 hold the palette generation the entry was computed
+     * for and bits 7..0 the palette index. An entry is valid only while its generation equals
+     * paletteGeneration_, so a palette change invalidates every entry without clearing the table.
+     */
+    mutable std::vector<uint32_t> nearestCache_;
+    /** Increases whenever a palette entry changes value; 0 never tags a valid entry. */
+    uint32_t paletteGeneration_ = 1;
 };
 } // namespace prg32

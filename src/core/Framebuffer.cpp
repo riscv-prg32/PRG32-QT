@@ -5,7 +5,16 @@
 #include <climits>
 #include <unordered_map>
 namespace prg32 {
-Framebuffer::Framebuffer() : indices_(Width * Height) {
+namespace {
+/** RGB565 colours, the domain of the nearest-palette cache. */
+constexpr size_t Rgb565ColourCount = 1u << 16;
+/** The low byte of a cache entry is the palette index; the generation sits above it. */
+constexpr unsigned NearestIndexBits = 8;
+constexpr uint32_t NearestIndexMask = (1u << NearestIndexBits) - 1;
+/** Generations use the 24 bits above the index; at this value the cache is cleared and restarts. */
+constexpr uint32_t NearestGenerationLimit = 1u << (32 - NearestIndexBits);
+} // namespace
+Framebuffer::Framebuffer() : indices_(Width * Height), nearestCache_(Rgb565ColourCount, 0) {
     for (unsigned i = 0; i < 256; i++) {
         unsigned r = (i >> 5) & 7, g = (i >> 2) & 7, b = i & 3;
         palette_[i] = uint16_t((r * 31 / 7) << 11 | (g * 63 / 7) << 5 | (b * 31 / 3));
@@ -14,6 +23,16 @@ Framebuffer::Framebuffer() : indices_(Width * Height) {
     palette_[255] = 0xffff;
 }
 uint8_t Framebuffer::nearest(uint16_t c) const {
+    // Sprite and RGB565 drawing ask for the same few colours for every pixel; the exhaustive search below
+    // costs 256 distance computations, so its answer is kept until the palette changes.
+    const uint32_t entry = nearestCache_[c];
+    if ((entry >> NearestIndexBits) == paletteGeneration_)
+        return uint8_t(entry & NearestIndexMask);
+    const uint8_t index = searchNearest(c);
+    nearestCache_[c] = paletteGeneration_ << NearestIndexBits | index;
+    return index;
+}
+uint8_t Framebuffer::searchNearest(uint16_t c) const {
     int br = INT_MAX, bi = 0, r = (c >> 11) & 31, g = (c >> 5) & 63, b = c & 31;
     for (int i = 0; i < 256; i++) {
         auto p = palette_[i];
@@ -59,8 +78,15 @@ void Framebuffer::rectIndexed(int x, int y, int w, int h, uint8_t i) {
         std::fill(indices_.begin() + yy * Width + x0, indices_.begin() + yy * Width + x1, i);
 }
 void Framebuffer::setPalette(unsigned i, uint16_t c) {
-    if (i < 256)
-        palette_[i] = c;
+    if (i >= 256 || palette_[i] == c)
+        return;
+    palette_[i] = c;
+    // Every cached nearest() answer may now be wrong: move to a new generation.
+    ++paletteGeneration_;
+    if (paletteGeneration_ == NearestGenerationLimit) {
+        std::fill(nearestCache_.begin(), nearestCache_.end(), 0u);
+        paletteGeneration_ = 1;
+    }
 }
 uint16_t Framebuffer::palette(unsigned i) const {
     return palette_[i & 255];

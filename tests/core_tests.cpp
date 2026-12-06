@@ -450,16 +450,69 @@ static void testFirmwareAudioTrustBoundary() {
         firmware.take();
     }
 }
+// ABI #151-#178 reach the firmware engine (components/prg32_audio of PRG32 SDK development 41769e3).
+static void testFirmwareAudioExtendedCalls() {
+    constexpr uint32_t Results = TestLoadAddress + 0xa00u;
+    constexpr uint32_t Channel = 2, DefaultInstrument = 0, MiddleC = 60, Volume = 200, LongNote = 2000;
+    constexpr uint32_t FramesToPlay = 10;
+    constexpr uint32_t EngineVoices = 8;
+    TestCode code;
+    code.begin();
+    code.end();
+    const uint32_t updateOffset = code.begin();
+    code.call(159); // voice_count
+    code.keepResult(Results);
+    code.call(171, {Channel, DefaultInstrument, MiddleC, Volume, LongNote}); // note_handle
+    code.keepResult(Results + 4);
+    code.call(155); // clock_ms
+    code.keepResult(Results + 8);
+    code.call(162, {0, 0, 0}); // mod_play(NULL, 0, 0)
+    code.keepResult(Results + 12);
+    code.call(164); // mod_position
+    code.keepResult(Results + 16);
+    code.end();
+    const uint32_t drawOffset = uint32_t(code.words.size() * 4);
+    code.words.push_back(rvJalr(0, TestCode::Ra, 0));
+    auto cart = testCartridge(code, updateOffset, drawOffset);
+    assert(cart);
+    Runtime runtime;
+    NullAudioSink silent;
+    runtime.setAudioSink(&silent);
+    FirmwareAudio firmware;
+    std::string e;
+    const std::vector<uint8_t> noImage;
+    assert(firmware.attach(runtime, *cart, noImage, e));
+    assert(runtime.load(*cart, e) && runtime.init(e));
+    for (uint32_t frame = 0; frame < FramesToPlay; ++frame) {
+        assert(runtime.frame(0, e));
+        firmware.frameDone();
+        firmware.take();
+    }
+    assert(guestWord(runtime, Results) == EngineVoices);
+    assert(int32_t(guestWord(runtime, Results + 4)) >= 0);
+    // Frame 9 starts at 297 ms; the engine has rendered the whole 20 ms buffers before it.
+    assert(guestWord(runtime, Results + 8) == 280);
+    assert(int32_t(guestWord(runtime, Results + 12)) < 0);
+    assert(guestWord(runtime, Results + 16) == 0xffffffffu);
+}
 #endif
 // ABI 1.16 table: the hashes of prg32_abi_hash.h, the provided features, and the input rules of Phase E.
 static void testAbi116Table() {
     static_assert(Runtime::CurrentAbiHash == 0x61cd4735u);
     static_assert((Runtime::ProvidedFeatures & Runtime::FeatureSaves) == (1u << 9));
     static_assert((Runtime::ProvidedFeatures & Runtime::FeatureReadKey) == (1u << 19));
-    // audio_buses (bit 11) to audio_handles (bit 18) and read_mouse (bit 20) are not provided.
-    constexpr uint32_t NotProvided =
-        (1u << 11) | (1u << 12) | (1u << 13) | (1u << 14) | (1u << 17) | (1u << 18) | (1u << 20);
-    static_assert((Runtime::ProvidedFeatures & NotProvided) == 0);
+    // read_mouse (bit 20) is not provided. audio_pcm16 (bit 10) to audio_handles (bit 18) are provided
+    // exactly when the firmware audio engine performs ABI #151-#178.
+    constexpr uint32_t ReadMouse = 1u << 20;
+    constexpr uint32_t EngineAudio = (1u << 10) | (1u << 11) | (1u << 12) | (1u << 13) | (1u << 14) |
+                                     (1u << 15) | (1u << 16) | (1u << 17) | (1u << 18);
+    static_assert((Runtime::ProvidedFeatures & ReadMouse) == 0);
+    static_assert(Runtime::FirmwareEngineAudioFeatures == EngineAudio);
+#ifdef PRG32QT_FIRMWARE_AUDIO
+    static_assert((Runtime::ProvidedFeatures & EngineAudio) == EngineAudio);
+#else
+    static_assert((Runtime::ProvidedFeatures & EngineAudio) == 0);
+#endif
     for (const uint32_t hash : {0x006427c2u,
                                 0x6be6e8d0u,
                                 0x260f6136u,
@@ -660,12 +713,20 @@ static void testSaveCalls() {
 int main() {
 #ifdef PRG32QT_FIRMWARE_AUDIO
     testFirmwareAudioTrustBoundary();
+    testFirmwareAudioExtendedCalls();
 #endif
     testAbi18Calls();
     testAnalogStick();
     testAbiHashZeroRefused();
     testAbi116Table();
     testReadKey();
+    // prg32_input_type_char(): printable ASCII and the five control keys type; anything else does not.
+    assert(Runtime::typeCharacter('a') == 'a');
+    assert(Runtime::typeCharacter('\n') == Runtime::KeyEnter);
+    assert(Runtime::typeCharacter('\t') == Runtime::KeyTab);
+    assert(Runtime::typeCharacter(Runtime::KeyDelete) == Runtime::KeyDelete);
+    assert(Runtime::typeCharacter('\r') == 0);
+    assert(Runtime::typeCharacter(0xc3) == 0);
     testSaveStore();
     testSaveCalls();
     VirtualClock virtualClock;

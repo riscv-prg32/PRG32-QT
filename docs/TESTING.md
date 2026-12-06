@@ -2,6 +2,31 @@
 
 PRG32-QT uses layered validation.
 
+## `development`: Phase E merged with the firmware audio engine and interpreter work (2026-12-06)
+
+`development` was created from `main` (pull request #6, Phase E) and merged with `iphone-multiplayer-check`. Where
+both implemented the same ABI 1.16 service (saves, typed keys, TYPE), `main`'s implementation was kept; the branch
+adds the firmware engine's audio calls #151-#178 (features `1 << 10` to `1 << 18`), `POST /api/type` and keyboard
+typing through `AppController::typeRequest()`, `prg32qt-headless --type`/`--save-dir`, the interpreter and
+palette-cache speed-ups, and the C.JALR fix. Apple M4 Max, macOS 26; iPhone 12 Pro Max.
+
+- Desktop Release build and CTest 7 of 7 (multiplayer on `wss://multi.prg32.uniparthenope.it`); GCC 13.3 core
+  build on Ubuntu 24.04 (arm64 container), no warnings, CTest 4 of 4; `clang-format` 18.1.8 and
+  `scripts/check-docs.py` pass.
+- `tests/io_protocol_check.py tests/fixtures/Asteroids.prg32` against the desktop app: all passed (KEY, TYPE,
+  SAVE_LIST/EXPORT/IMPORT/DELETE). `POST /api/type` typed `hi\n` (3 keys) after a reload and refused `é` with
+  400 `cannot type character 0xc3`. `/api/runtime`: hash `0x61cd4735`, minor 16, features `0xfffdd`.
+- SDK examples: `save_data_c` wrote `6e616d653a536176654461746143-0.prg32sav` with `--save-dir` and showed a
+  different screen on the second run; `moddemo` rendered 22,050 Hz stereo PCM at RMS 2423.
+- Whole Store, 900 frames, media verification and input sweep: Accurate and Unlimited both
+  `catalog=38 passed=36 skipped_nonportable=2 failed=0`, with every cartridge's graphics counts identical to the
+  branch's certification run. `scripts/store-multiplayer.py`, public server, 2 consoles: `passed=8 failed=0`.
+- iPhone 12 Pro Max, Release, team `B57UXM7RWR`: Sensational Soccer with two Mac consoles on the public server.
+  The Macs saw `peers=2 other_hosts=1`, the phone reported `peers=2` with its own player ID, about 30 FPS, and
+  features `0xfffdd`; `POST /api/type` typed 6 keys.
+- Not built here: Windows, Linux (Qt app), Raspberry Pi OS, Android, Android TV, and Apple TV (no kits); CI builds
+  them.
+
 ## Phase E input trace, ABI 1.16 (2026-12-06)
 
 Apple Silicon macOS 26.6.2, Homebrew Qt for the desktop app, Qt 6.8.3 (aqtinstall) for iOS. PRG32 checkout
@@ -37,6 +62,47 @@ after the last change to that file. It needs `read_key` and has hash `0x61cd4735
 - Not run here: Windows, Linux, Raspberry Pi OS, Android, Android TV and Apple TV (no kits installed; CI builds
   them), and the iOS simulator. No game controller was connected, so the cancel rule was checked for controllers
   only in the core tests. Nobody checked audio by ear.
+## SDK `development` (`41769e3`, ABI 1.16) alignment (2026-12-06)
+
+Measured on the `iphone-multiplayer-check` branch before it was merged with the Phase E work above; that build
+also advertised `read_mouse` (features `0x1fffdd`). The merged build is in the section above.
+
+Against PRG32 SDK `development` `41769e3`, fetched through `PRG32_SDK_REVISION` into a configured tree
+(`cmake -U PRG32_SDK_REVISION` refreshes a cache that still holds an older default). Apple M4 Max, macOS 26,
+Homebrew Qt 6 for the desktop build, Qt 6.8.3 (aqtinstall) for iOS.
+
+- Desktop app and tests, Release: build without new warnings; CTest 7 of 7 pass, `prg32qt_multiplayer` with
+  `PRG32QT_MULTIPLAYER_URL=wss://multi.prg32.uniparthenope.it`. New core tests: saves (limits, error codes,
+  container persistence across a new store), `read_key`/`read_mouse` (queue, saturation, NULL probe), and the
+  firmware engine's extended audio calls. `clang-format` 18.1.8 (CI's major) `--dry-run --Werror` over CI's file
+  list and `scripts/check-docs.py` pass.
+- Portable core with GCC 13.3 on Ubuntu 24.04 (arm64 Docker container, `-DPRG32QT_BUILD_APP=OFF`): no warnings,
+  CTest 4 of 4.
+- Whole Store from an empty cache, 900 frames, media verification and input sweep: Accurate and Unlimited both
+  `catalog=38 passed=36 skipped_nonportable=2 failed=0`; per-cartridge media and performance figures in
+  `docs/STORE-CERTIFICATION-2026-12-06-SDK-DEV-41769E3.md`. No listening check was performed.
+- Performance: the interpreter changes (one bounds check per access, a single 32-bit fetch, a palette-generation
+  cache for nearest-colour lookups) leave every Store cartridge's frames, PCM, instruction counts, and late frames
+  bit-identical to the previous build. On the Mac only Pompeii 2.2.0 needs more than 33 ms of host time per frame
+  (34 ms on average, 8.55 M guest instructions); it also exceeds the modelled ESP32-C6 budget on every frame, as
+  Entomo does, so both run below 30 FPS on the console as well.
+- SDK examples built with the ESP-IDF `riscv32-esp-elf` toolchain: `moddemo` (8-channel MOD, extended MOD feature)
+  plays; `save_data_c` keeps its counters across runs with `--save-dir`.
+- `scripts/store-multiplayer.py` on `wss://multi.prg32.uniparthenope.it`, 2 consoles: `passed=8 failed=0`.
+- iPhone 12 Pro Max (iPhone13,4, arm64), Release, development-signed by team `B57UXM7RWR` and installed over the
+  earlier build with `devicectl`. This time the phone answered HTTP from the Mac on the same Wi-Fi.
+  - `/api/runtime` reported ABI 1.16, hash `0x61cd4735`, features `0x1fffdd` (bits 0 to 20 less Wi-Fi and the
+    older keyboard service).
+  - Sensational Soccer 1.1.0 and Skipass Madness 2.1.0 on the phone, each with two Mac consoles of the same game on
+    the public server: the Mac consoles saw `peers=2 other_hosts=1`, and the phone's `/api/runtime` showed its own
+    player ID and `peers=2` for the whole run, so the phone both sent and received.
+  - Frame rate from `frame_count` over 10 s: Soccer and Skipass 30 FPS; Entomo, Galleria 2007, and OutBun about
+    30 FPS; Pompeii about 18 FPS (about 28 on the Mac).
+  - `POST /api/type` with `PRG32\n` returned `typed=6`; `é` returned 400 `cannot type character 0xc3`.
+  - Not verified on the phone: touch input (nothing was tapped), saves (no Store cartridge uses the save ABI yet),
+    and the device protocol's `TYPE` message, which listens on the phone's loopback only.
+- Not built here: Windows, Linux (Qt app), Raspberry Pi OS, Android, Android TV, and Apple TV. Only the macOS and
+  iOS Qt kits are installed; CI builds the other targets.
 
 ## iPhone multiplayer (2026-11-15)
 

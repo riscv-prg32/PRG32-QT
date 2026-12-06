@@ -27,7 +27,6 @@ constexpr quint32 SaveChunk = 960;
 /** PROTOCOL_SAVE_LIST_MAX: the firmware's 1024-byte transmit frame less 64 bytes of margin. */
 constexpr int SaveListMaximumJson = 1024 - 64;
 /** PRG32_TYPE_MAX_CHARS: characters one TYPE message may queue. */
-constexpr int MaximumTypeChars = 32;
 /** Header flag bit 0 of a reply: the final piece. */
 constexpr quint16 FlagFinal = 0x0001;
 /** Header flag bit 1 of a request: a resend after a lost reply. */
@@ -161,31 +160,6 @@ QJsonObject saveEntryJson(const prg32::SaveEntry& entry) {
             {"timestamp", double(entry.timestamp)}};
 }
 /** prg32_input_type_char(): the key a byte types, or 0 when it cannot be typed. */
-quint16 typeChar(quint8 byte) {
-    constexpr quint8 FirstPrintable = 32;
-    constexpr quint8 LastPrintable = 126;
-    constexpr quint16 KeyBackspace = 8;
-    constexpr quint16 KeyTab = 9;
-    constexpr quint16 KeyEnter = 10;
-    constexpr quint16 KeyEscape = 27;
-    constexpr quint16 KeyDelete = 127;
-    if (byte >= FirstPrintable && byte <= LastPrintable)
-        return byte;
-    switch (byte) {
-    case '\n':
-        return KeyEnter;
-    case KeyBackspace:
-        return KeyBackspace;
-    case '\t':
-        return KeyTab;
-    case KeyEscape:
-        return KeyEscape;
-    case KeyDelete:
-        return KeyDelete;
-    default:
-        return 0;
-    }
-}
 } // namespace
 
 IoProtocolServer::IoProtocolServer(AppController* controller, QObject* parent)
@@ -508,46 +482,12 @@ void IoProtocolServer::handleType(QTcpSocket* socket, quint32 requestId, const Q
         status(socket, requestId, false, QStringLiteral("upload in progress"));
         return;
     }
-    QJsonParseError parseError;
-    const QJsonDocument document = QJsonDocument::fromJson(payload, &parseError);
-    if (parseError.error != QJsonParseError::NoError || !document.isObject()) {
-        status(socket, requestId, false, QStringLiteral("invalid type request"));
+    const QJsonObject result = controller_->typeRequest(payload);
+    if (!result.value("ok").toBool()) {
+        status(socket, requestId, false, result.value("error").toString());
         return;
     }
-    const QJsonValue textValue = document.object().value("text");
-    const QByteArray text = textValue.toString().toUtf8();
-    if (!textValue.isString() || text.isEmpty()) {
-        status(socket, requestId, false, QStringLiteral("missing text"));
-        return;
-    }
-    if (text.size() > MaximumTypeChars) {
-        status(socket, requestId, false, QStringLiteral("text too long"));
-        return;
-    }
-    std::vector<uint16_t> keys;
-    keys.reserve(size_t(text.size()));
-    for (const char character : text) {
-        const quint8 byte = quint8(character);
-        const quint16 key = typeChar(byte);
-        if (key == 0) {
-            status(socket,
-                   requestId,
-                   false,
-                   QStringLiteral("cannot type character 0x%1").arg(byte, 2, 16, QLatin1Char('0')));
-            return;
-        }
-        keys.push_back(key);
-    }
-    size_t pending = 0;
-    if (!controller_->typeKeys(keys, pending)) {
-        status(socket, requestId, false, QStringLiteral("typed keys not read yet"));
-        return;
-    }
-    send(socket,
-         Status,
-         FlagFinal,
-         requestId,
-         compact({{"ok", true}, {"typed", int(keys.size())}, {"pending", int(pending)}}));
+    send(socket, Status, FlagFinal, requestId, compact(result));
 }
 
 void IoProtocolServer::handleSaveList(QTcpSocket* socket, quint32 requestId, const QByteArray& payload) {

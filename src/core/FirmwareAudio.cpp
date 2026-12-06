@@ -9,7 +9,17 @@ extern "C" {
 
 namespace prg32 {
 namespace {
-constexpr uint32_t FirstAudioCall = 5, LastAudioCall = 25; // the portable ABI's audio entries
+// The portable ABI's audio entries: #5-#25 since ABI 1.0, and #151-#178 since ABI 1.10-1.15
+// (components/prg32/include/prg32_abi_index.h, PRG32 SDK development 41769e3).
+constexpr uint32_t FirstAudioCall = 5;
+constexpr uint32_t LastAudioCall = 25;
+constexpr uint32_t FirstExtendedAudioCall = 151;
+constexpr uint32_t LastExtendedAudioCall = 178;
+
+bool isAudioCall(uint32_t index) {
+    return (index >= FirstAudioCall && index <= LastAudioCall) ||
+           (index >= FirstExtendedAudioCall && index <= LastExtendedAudioCall);
+}
 
 /** The cartridge's AUD0 block, where the console looks for it: after the header and the code. */
 std::vector<uint8_t> audioBlockOf(std::span<const uint8_t> data) {
@@ -81,7 +91,7 @@ uint64_t FirmwareAudio::pcmHash() const {
 }
 
 void FirmwareAudio::before(uint32_t index) {
-    if (index < FirstAudioCall || index > LastAudioCall)
+    if (!isAudioCall(index))
         return;
     catchUp(); // the call takes effect at the start of the frame that makes it
     for (int n = 0; n < 8; ++n)
@@ -89,8 +99,12 @@ void FirmwareAudio::before(uint32_t index) {
 }
 
 void FirmwareAudio::after(uint32_t index) {
-    if (index < FirstAudioCall || index > LastAudioCall)
+    if (!isAudioCall(index))
         return;
+    if (index >= FirstExtendedAudioCall) {
+        afterExtended(index);
+        return;
+    }
     const uint32_t* a = args_;
     auto& runtime = *runtime_;
     auto u8 = [](uint32_t v) { return uint8_t(v); };
@@ -175,6 +189,110 @@ void FirmwareAudio::after(uint32_t index) {
         break;
     case 25:
         prg32_audio_set_channel_pan(u8(a[0]), i8(a[1]));
+        break;
+    default:
+        break;
+    }
+}
+void FirmwareAudio::afterExtended(uint32_t index) {
+    // Arguments arrive in a0-a7 as the RISC-V calling convention passes them; narrower C parameters are
+    // the low bits of each register. Every result goes back in a0.
+    const uint32_t* a = args_;
+    auto& runtime = *runtime_;
+    auto u8 = [](uint32_t value) { return uint8_t(value); };
+    auto u16 = [](uint32_t value) { return uint16_t(value); };
+    auto i8 = [](uint32_t value) { return int8_t(uint8_t(value)); };
+    auto i32 = [](uint32_t value) { return int32_t(value); };
+    auto result = [&](int32_t value) { runtime.setHostResult(uint32_t(value)); };
+    switch (index) {
+    case 151: // prg32_audio_set_bus_volume(bus, volume)
+        prg32_audio_set_bus_volume(u8(a[0]), u8(a[1]));
+        break;
+    case 152: // prg32_audio_set_channel_bus(channel, bus)
+        prg32_audio_set_channel_bus(u8(a[0]), u8(a[1]));
+        break;
+    case 153: // prg32_audio_loss_count(kind)
+        runtime.setHostResult(prg32_audio_loss_count(u8(a[0])));
+        break;
+    case 154: // prg32_audio_free_voices()
+        runtime.setHostResult(prg32_audio_free_voices());
+        break;
+    case 155: // prg32_audio_clock_ms()
+        runtime.setHostResult(prg32_audio_clock_ms());
+        break;
+    case 156: // prg32_audio_note_at(at_ms, channel, instrument, note, volume, duration_ms)
+        result(prg32_audio_note_at(a[0], u8(a[1]), u8(a[2]), u8(a[3]), u8(a[4]), a[5]));
+        break;
+    case 157: // prg32_audio_note_off_at(at_ms, channel)
+        result(prg32_audio_note_off_at(a[0], u8(a[1])));
+        break;
+    case 158: // prg32_audio_play_sample_at(at_ms, sample_id, volume, pitch, pan)
+        result(prg32_audio_play_sample_at(a[0], u16(a[1]), u8(a[2]), u16(a[3]), i8(a[4])));
+        break;
+    case 159: // prg32_audio_voice_count()
+        runtime.setHostResult(prg32_audio_voice_count());
+        break;
+    case 160: // prg32_audio_reserve_voices(bus, count)
+        result(prg32_audio_reserve_voices(u8(a[0]), u8(a[1])));
+        break;
+    case 161: // prg32_audio_bus_voices(bus)
+        runtime.setHostResult(prg32_audio_bus_voices(u8(a[0])));
+        break;
+    case 162: {
+        // prg32_audio_mod_play(mod, size, flags). As on the console, the player reads the module where the
+        // cartridge keeps it while it plays, so it gets a pointer into guest memory. That memory stays put
+        // until the next Runtime::load, and attach() restarts the engine (stopping the module) before then.
+        const uint8_t* module = runtime.guestBytes(a[0], a[1]);
+        result(module ? prg32_audio_mod_play(module, a[1], u8(a[2])) : PRG32_AUDIO_MOD_ERR_ARGS);
+        break;
+    }
+    case 163: // prg32_audio_mod_stop()
+        prg32_audio_mod_stop();
+        break;
+    case 164: // prg32_audio_mod_position()
+        runtime.setHostResult(prg32_audio_mod_position());
+        break;
+    case 165: // prg32_audio_set_mix_mode(mode)
+        result(prg32_audio_set_mix_mode(u8(a[0])));
+        break;
+    case 166: // prg32_audio_set_channel_volume_at(at_ms, channel, volume)
+        result(prg32_audio_set_channel_volume_at(a[0], u8(a[1]), u8(a[2])));
+        break;
+    case 167: // prg32_audio_set_channel_pan_at(at_ms, channel, pan)
+        result(prg32_audio_set_channel_pan_at(a[0], u8(a[1]), i8(a[2])));
+        break;
+    case 168: // prg32_audio_set_bus_volume_at(at_ms, bus, volume)
+        result(prg32_audio_set_bus_volume_at(a[0], u8(a[1]), u8(a[2])));
+        break;
+    case 169: // prg32_audio_set_tempo_at(at_ms, bpm)
+        result(prg32_audio_set_tempo_at(a[0], u16(a[1])));
+        break;
+    case 170: // prg32_audio_play_sample_handle(sample_id, volume, pitch, pan)
+        result(prg32_audio_play_sample_handle(u16(a[0]), u8(a[1]), u16(a[2]), i8(a[3])));
+        break;
+    case 171: // prg32_audio_note_handle(channel, instrument, note, volume, duration_ms)
+        result(prg32_audio_note_handle(u8(a[0]), u8(a[1]), u8(a[2]), u8(a[3]), a[4]));
+        break;
+    case 172: // prg32_audio_voice_playing(handle)
+        result(prg32_audio_voice_playing(i32(a[0])));
+        break;
+    case 173: // prg32_audio_voice_stop(handle)
+        result(prg32_audio_voice_stop(i32(a[0])));
+        break;
+    case 174: // prg32_audio_voice_release(handle)
+        result(prg32_audio_voice_release(i32(a[0])));
+        break;
+    case 175: // prg32_audio_voice_set_volume(handle, volume)
+        result(prg32_audio_voice_set_volume(i32(a[0]), u8(a[1])));
+        break;
+    case 176: // prg32_audio_voice_set_pan(handle, pan)
+        result(prg32_audio_voice_set_pan(i32(a[0]), i8(a[1])));
+        break;
+    case 177: // prg32_audio_voice_set_pitch(handle, pitch)
+        result(prg32_audio_voice_set_pitch(i32(a[0]), u16(a[1])));
+        break;
+    case 178: // prg32_audio_release_sample(sample_id)
+        result(prg32_audio_release_sample(u16(a[0])));
         break;
     default:
         break;

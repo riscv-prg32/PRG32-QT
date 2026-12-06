@@ -10,9 +10,9 @@ Supported host targets are **Windows, Linux, Raspberry Pi OS/Raspbian, macOS, iO
 - RV32IMAC guest execution including compressed instructions, atomics and counters used by portable cartridges.
 - Three persistent performance profiles: Accurate ESP32-C6 timing by default, 30 FPS Optimal, and Unlimited.
 - PRG32 ABI 1.16 (`0x61cd4735`, 181 entries) plus the documented compatible hashes back to ABI 1.5. Cartridge
-  saves (ABI 1.9, kept per application in app data) and typed keys (`prg32_read_key()`, ABI 1.16) are provided;
-  the audio calls of ABI 1.10 to 1.15 and the mouse are installed but not advertised, so cartridges that require
-  them are refused.
+  saves (ABI 1.9, kept per application in app data), typed keys (`prg32_read_key()`, ABI 1.16), and, through the
+  firmware's own audio engine, the audio calls of ABI 1.10 to 1.15 (MOD, voices, buses, scheduling) are provided;
+  the mouse is installed but not advertised, so cartridges that require it are refused.
 - 320x200 indexed/RGB565 rendering, primitives, text, tiles, playfields, parallax, platform helpers, RGB565/indexed/bitplane sprites and animation.
 - The PRG32 firmware's audio engine (8 voices, ADSR, synth and filter, AUD0 samples and tracks, stereo), played through Qt Multimedia.
 - Safe-area-aware touch controls on mobile; keyboard plus hot-plug game controller support on desktop; controller-first, game-only fullscreen presentation on TV.

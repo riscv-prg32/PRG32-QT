@@ -132,6 +132,32 @@ uint8_t Runtime::tileAt(uint8_t layer, int x, int y) const {
 uint8_t Runtime::tileFlagsAt(uint8_t layer, int x, int y) const {
     return tileFlags_[tileAt(layer, x, y)];
 }
+uint16_t Runtime::typeCharacter(uint8_t character) {
+    constexpr uint8_t FirstPrintable = 32;
+    constexpr uint8_t LastPrintable = 126;
+    if (character >= FirstPrintable && character <= LastPrintable)
+        return character;
+    switch (character) {
+    case '\n':
+        return KeyEnter;
+    case KeyBackspace:
+        return KeyBackspace;
+    case '\t':
+        return KeyTab;
+    case KeyEscape:
+        return KeyEscape;
+    case KeyDelete:
+        return KeyDelete;
+    default:
+        return 0;
+    }
+}
+const uint8_t* Runtime::guestBytes(uint32_t address, uint32_t length) const {
+    const uint64_t offset = uint64_t(address) - base_;
+    if (address < base_ || offset + length > mem_.size())
+        return nullptr;
+    return mem_.data() + offset;
+}
 uint32_t Runtime::cancelOpposing(uint32_t input) {
     if ((input & ButtonLeft) && (input & ButtonRight))
         input &= ~(ButtonLeft | ButtonRight);
@@ -1618,7 +1644,8 @@ void Runtime::hostCallCore(uint32_t i) {
     case 152:
     case 163:
         // ABI #151 audio_set_bus_volume, #152 audio_set_channel_bus and #163 audio_mod_stop return void.
-        // Their features (audio_buses, audio_mod) are not provided, so nothing calls them; they do nothing.
+        // Without the firmware audio engine their features (audio_buses, audio_mod) are not provided, so
+        // nothing calls them; they do nothing. With it, FirmwareAudio's after-hook performs #151-#178.
         break;
     case 153:
     case 154:

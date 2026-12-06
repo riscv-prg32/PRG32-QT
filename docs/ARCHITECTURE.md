@@ -14,7 +14,7 @@ PRG32-QT is deliberately split into a Qt-free portable guest runtime and a thin 
 
 `VirtualClock` and the ESP32-C6 timing profile separate guest execution time from host wall time. In the default
 accurate mode, `cycle` is accumulated effective ESP32-C6 work, `time` is virtual nanoseconds derived from that
-clock, and `instret` remains the retired guest instruction count. Instruction classes and ABI #0-#143 local work
+clock, and `instret` remains the retired guest instruction count. Instruction classes and ABI #0-#180 local work
 receive deterministic charges. Network latency and host rendering latency never alter guest virtual time.
 
 Downloaded cartridge bytes are never treated as host-native code.
@@ -33,10 +33,17 @@ host-call addresses. Current ABI hash `0x61cd4735` is accepted, and so are the c
 prefix of the 1.16 table (`Runtime::abiHashCompatible()`).
 
 The provided feature mask intentionally includes only implemented public PRG32 services: audio, multiplayer,
-metrics, extended audio, tile maps, platform helpers, sprites, saves, and read_key. Wi-Fi and the keyboard/text-input
-screens keep safe unavailable/stub semantics and are not advertised. The audio entries of ABI 1.10 to 1.15 (#151 to
-#178) and `prg32_read_mouse()` (#180) exist only so the table has the 1.16 layout; their features are not
-advertised, so the loader refuses a cartridge that requires them.
+metrics, extended audio, tile maps, platform helpers, sprites, saves, and read_key, and, with the firmware audio
+engine (`PRG32QT_FIRMWARE_AUDIO`, the default), the audio features of ABI 1.10 to 1.15. Wi-Fi and the
+keyboard/text-input screens keep safe unavailable/stub semantics and are not advertised. `prg32_read_mouse()` (#180)
+exists only so the table has the 1.16 layout; its feature is not advertised, so the loader refuses a cartridge that
+requires it.
+
+The audio calls #151 to #178 are installed in `Runtime` with neutral results; with the firmware audio engine,
+`FirmwareAudio`'s after-hook hands each one to the engine of PRG32 SDK `development` (`audio_mixer`,
+`audio_schedule`, `audio_mod`, `audio_synth`, `audio_tracker`), rendered in 20 ms steps at 22,050 Hz, and returns
+the engine's result. In that revision `audio.c` is FreeRTOS code, so `audio_port.c` replaces it, as the SDK's golden
+audio harness does.
 
 ### Saves and typed keys
 
@@ -47,8 +54,10 @@ and names an application with a port of the firmware's META scanner. `AppControl
 file (`QSaveFile`) before the store accepts it; a failed write returns `PRG32_SAVE_ERR_IO` and keeps the old save.
 The device protocol's SAVE_LIST, SAVE_EXPORT, SAVE_IMPORT and SAVE_DELETE messages work on the same store.
 
-`Runtime` keeps the typed-key queue of `prg32_read_key()`: 32 keys, filled whole or not at all by the TYPE message,
-emptied when a cartridge loads.
+`Runtime` keeps the typed-key queue of `prg32_read_key()`: 32 keys, filled whole or not at all by the TYPE message
+or `POST /api/type` (both through `AppController::typeRequest()`), one key at a time by a physical keyboard in the
+player, and emptied when a cartridge loads. `prg32qt-headless --save-dir` gives the runner the same one-file-per-save
+persistence as the app.
 
 ### Input rules
 

@@ -6,9 +6,16 @@ All notable changes to PRG32-QT will be documented here. The project follows Sem
 
 - PRG32 ABI 1.16 (hash `0x61cd4735`, 181 entries; Phase E input trace). The loader accepts every hash of the
   firmware's `prg32_abi_hash.h`, from ABI 1.5 to 1.15. Two features are new: **saves** (ABI 1.9, calls #144 to #150,
-  `1 << 9`) and **read_key** (ABI 1.16, `prg32_read_key()` #179, `1 << 19`). The audio calls of ABI 1.10 to 1.15
-  (#151 to #178) and `prg32_read_mouse()` (#180) are installed with neutral results but not advertised, so a
-  cartridge that requires them is still refused.
+  `1 << 9`) and **read_key** (ABI 1.16, `prg32_read_key()` #179, `1 << 19`). `prg32_read_mouse()` (#180) is installed with a neutral
+  result but not advertised, so a cartridge that requires it is still refused.
+- The audio calls of ABI 1.10 to 1.15 (#151 to #178) run on the firmware's own engine (PRG32 SDK `development`
+  `41769e3`): MOD and extended MOD playback, voice handles, buses, scheduled events and mix modes, with features
+  `1 << 10` to `1 << 18` advertised. `audio.c`, FreeRTOS code in that revision, is replaced by a host port, as the
+  SDK's golden audio harness does. Without `PRG32QT_FIRMWARE_AUDIO` the calls keep their neutral results and their
+  features stay unadvertised.
+- Typed text for `prg32_read_key()` also comes from `POST /api/type` (the TYPE message's rules and replies) and
+  from the player's physical keyboard; `prg32qt-headless --type` types before init, and `--save-dir` keeps saves
+  in a folder between runs.
 - Saves follow the firmware's limits, errors and `.prg32sav` containers. Each save is kept as its own file under
   `PRG32Saves/` in the app data folder. An application is named as the console names it: META `id`, or `name:`
   and the header name. The headless runner gives each run an empty store in memory.
@@ -21,6 +28,11 @@ All notable changes to PRG32-QT will be documented here. The project follows Sem
   read it. Before, both directions of a pair reached `prg32_input_read()`, and a short press could be read in only
   one frame.
 - `tests/io_protocol_check.py` checks TYPE and the save messages, and takes `--slot`.
+- Faster interpreter and renderer, with identical output on every Store cartridge: one bounds check per memory
+  access, one 32-bit fetch per instruction, and nearest-palette lookups cached per palette generation (Moana's
+  frame time drops from 13.3 ms to 0.8 ms). `prg32qt-headless` prints a `PERF` line.
+- Fix C.JALR with `rs1 = ra`: the jump target is read before `ra` is written.
+- `PRG32_SDK_REVISION` moves to `development` `41769e3`.
 
 - `/api/runtime` reports `multiplayer`: the server in use, whether it was found on the local network, the local
   server setting, the player ID (0 until admitted) and the live peer count.

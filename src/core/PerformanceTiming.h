@@ -59,8 +59,40 @@ class VirtualClock {
     uint64_t cycles_ = 0;
 };
 
-/** Return the deterministic effective cycle charge for one decoded instruction class. */
-[[nodiscard]] uint32_t esp32C6InstructionCycles(InstructionTimingClass timingClass);
+/**
+ * Return the deterministic effective cycle charge for one decoded instruction class.
+ *
+ * Inline because the interpreter charges it for every retired instruction.
+ */
+[[nodiscard]] constexpr uint32_t esp32C6InstructionCycles(InstructionTimingClass timingClass) {
+    switch (timingClass) {
+    case InstructionTimingClass::Alu:
+        return 1;
+    case InstructionTimingClass::Shift:
+        return 2;
+    case InstructionTimingClass::BranchNotTaken:
+        return 1;
+    case InstructionTimingClass::BranchTaken:
+        return 3;
+    case InstructionTimingClass::Jump:
+        return 3;
+    case InstructionTimingClass::Load:
+        return 3;
+    case InstructionTimingClass::Store:
+        return 2;
+    case InstructionTimingClass::Multiply:
+        return 4;
+    case InstructionTimingClass::Divide:
+        return 16;
+    case InstructionTimingClass::Atomic:
+        return 8;
+    case InstructionTimingClass::Csr:
+        return 2;
+    case InstructionTimingClass::Fence:
+        return 1;
+    }
+    return 1;
+}
 
 /** Return the deterministic local-processing charge for one public PRG32 ABI call. */
 [[nodiscard]] uint64_t esp32C6AbiCycles(uint32_t call, const uint32_t arguments[8]);

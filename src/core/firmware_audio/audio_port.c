@@ -6,6 +6,7 @@
  * (prg32_kit_audio_advance_ms, in exact 20 ms steps as the console under QEMU uses). */
 #include "audio_port.h"
 
+#include <stdbool.h>
 #include <string.h>
 
 #include "audio_internal.h"
@@ -24,21 +25,81 @@ static uint32_t pending_ms_;    /* engine time not yet mixed (under 20 ms) */
 static uint64_t hash_ = 0xcbf29ce484222325ull;
 static uint32_t delay_depth_;
 
-/* --- what the I2S driver would do (audio.c calls these) ----------------------------- */
+/* --- what components/prg32_audio/audio.c provides on the console ---------------------
+ *
+ * Since PRG32 SDK development (41769e3) audio.c runs the engine in a FreeRTOS task with its
+ * own clock and locks, so it is not compiled here. The functions below take its place
+ * on one thread: there is no task, the lock is a no-op, and time advances only in
+ * prg32_kit_audio_advance_ms. The engine itself (audio_assets, audio_mixer, audio_mod,
+ * audio_schedule, audio_synth, audio_tracker) is compiled unchanged, as the SDK's golden
+ * audio harness (tests/golden/harness_audio.c) does. */
 
-int prg32_audio_i2s_start(const prg32_audio_config_t *config) {
-    (void)config;
-    return 0;   /* an output is there: the kit's queue */
+prg32_audio_state_t g_prg32_audio;
+
+/* audio.c's g_default_master_volume: the console's power-on master volume. */
+#define PRG32_KIT_DEFAULT_MASTER_VOLUME 96u
+
+static uint8_t default_master_volume_ = PRG32_KIT_DEFAULT_MASTER_VOLUME;
+
+void prg32_audio_set_default_master_volume(uint8_t volume) { default_master_volume_ = volume; }
+
+void prg32_audio_lock(void) {}
+
+void prg32_audio_unlock(void) {}
+
+bool prg32_audio_selftest_active(void) { return false; }
+
+/* prg32_audio_notes waits between its notes; on the console under QEMU that wait is
+ * rendered by the audio frame clock, and here it is rendered too. */
+void prg32_audio_wait_ms(uint32_t ms) { prg32_kit_audio_delay_ms(ms); }
+
+/* audio.c's prg32_audio_init without the task and the I2S driver: the same argument
+ * checks, the same reset, the same default instruments. */
+bool prg32_audio_init(const prg32_audio_config_t *config) {
+    prg32_audio_config_t chosen;
+    if (config) {
+        chosen = *config;
+    } else {
+        memset(&chosen, 0, sizeof(chosen));
+        chosen.mode = PRG32_AUDIO_DEFAULT_MODE;
+        chosen.max_voices = CONFIG_PRG32_AUDIO_MAX_VOICES;
+        chosen.gpio_bclk = -1;
+        chosen.gpio_lrclk = -1;
+        chosen.gpio_data = -1;
+        chosen.gpio_sd = -1;
+    }
+    /* The kit's output is the engine rate: no resampling stage. */
+    chosen.sample_rate = PRG32_AUDIO_ENGINE_RATE;
+    if (chosen.mode != PRG32_AUDIO_MODE_STEREO) {
+        chosen.mode = PRG32_AUDIO_MODE_MONO;
+    }
+    if (chosen.max_voices == 0 || chosen.max_voices > CONFIG_PRG32_AUDIO_MAX_VOICES) {
+        chosen.max_voices = CONFIG_PRG32_AUDIO_MAX_VOICES;
+    }
+    prg32_audio_engine_reset(&chosen, default_master_volume_);
+    g_prg32_audio.i2s_ready = true;
+    g_prg32_audio.initialized = true;
+    prg32_audio_restore_defaults();
+    return true;
 }
 
-void prg32_audio_i2s_stop(void) {}
+void prg32_audio_shutdown(void) { memset(&g_prg32_audio, 0, sizeof(g_prg32_audio)); }
 
-int prg32_audio_i2s_write(const int16_t *samples, size_t frames, prg32_audio_mode_t mode) {
-    (void)samples;
-    (void)frames;
-    (void)mode;
-    return 0;   /* not used: the kit mixes in prg32_kit_audio_advance_ms */
+prg32_audio_mode_t prg32_audio_get_mode(void) {
+    if (!g_prg32_audio.initialized) {
+        return PRG32_AUDIO_DEFAULT_MODE;
+    }
+    return g_prg32_audio.config.mode;
 }
+
+void prg32_audio_set_mode(prg32_audio_mode_t mode) {
+    if (mode != PRG32_AUDIO_MODE_MONO && mode != PRG32_AUDIO_MODE_STEREO) {
+        return;
+    }
+    g_prg32_audio.config.mode = mode;
+}
+
+int prg32_audio_is_ready(void) { return g_prg32_audio.initialized ? 1 : 0; }
 
 /* --- time ---------------------------------------------------------------------------- */
 
@@ -58,16 +119,17 @@ static void push(const int16_t *frames, size_t count) {
     queued_ += count;
 }
 
+/* One 20 ms buffer, as QEMU's mix_and_send_buffer() renders it: prg32_audio_render()
+ * mixes, advances the engine clock, and at every millisecond boundary steps the tracker,
+ * the MOD player, the note timers, and the cartridge's scheduled calls. */
 static void step(void) {
     int16_t mixed[PRG32_KIT_AUDIO_STEP_FRAMES * 2u];
-    prg32_audio_tracker_step(PRG32_KIT_AUDIO_STEP_MS);
-    prg32_audio_voices_step(PRG32_KIT_AUDIO_STEP_MS);
     if (prg32_audio_get_mode() == PRG32_AUDIO_MODE_STEREO) {
-        prg32_audio_mix_stereo(mixed, PRG32_KIT_AUDIO_STEP_FRAMES);
+        prg32_audio_render(mixed, PRG32_KIT_AUDIO_STEP_FRAMES);
     } else {
         /* A mono console drives one speaker: the same mix on both sides. */
         int16_t mono[PRG32_KIT_AUDIO_STEP_FRAMES];
-        prg32_audio_mix_mono(mono, PRG32_KIT_AUDIO_STEP_FRAMES);
+        prg32_audio_render(mono, PRG32_KIT_AUDIO_STEP_FRAMES);
         for (size_t i = 0; i < PRG32_KIT_AUDIO_STEP_FRAMES; ++i) {
             mixed[i * 2u] = mono[i];
             mixed[i * 2u + 1u] = mono[i];

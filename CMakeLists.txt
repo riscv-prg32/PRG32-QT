@@ -11,7 +11,7 @@ option(PRG32QT_TV_MODE "Build a controller-first fullscreen TV application" OFF)
 # mix. On by default; OFF keeps the older float mixer (no ADSR), which is not an audio reference.
 option(PRG32QT_FIRMWARE_AUDIO "Render sound with the PRG32 firmware audio engine" ON)
 set(PRG32_SDK_DIR "" CACHE PATH "PRG32 SDK checkout (default: the pinned PRG32_SDK_REVISION, fetched)")
-set(PRG32_SDK_REVISION "5d2e6501b2bd4f08bafe7773ef1d54fb71de8134" CACHE STRING "PRG32 SDK commit fetched when PRG32_SDK_DIR is empty")
+set(PRG32_SDK_REVISION "41769e3eb78d9fba461c7187d770b3aa387d1b5b" CACHE STRING "PRG32 SDK commit fetched when PRG32_SDK_DIR is empty")
 
 file(WRITE "${CMAKE_BINARY_DIR}/prg32qt-version.txt" "${PRG32QT_VERSION}\n")
 
@@ -40,15 +40,17 @@ if(PRG32QT_FIRMWARE_AUDIO)
     set(PRG32_SDK_DIR "${prg32_sdk_SOURCE_DIR}")
   endif()
   set(PRG32_AUDIO_DIR "${PRG32_SDK_DIR}/components/prg32_audio")
-  if(NOT EXISTS "${PRG32_AUDIO_DIR}/audio_synth.c")
+  if(NOT EXISTS "${PRG32_AUDIO_DIR}/audio_schedule.c")
     message(FATAL_ERROR "PRG32QT_FIRMWARE_AUDIO: no PRG32 audio engine in ${PRG32_SDK_DIR} (set PRG32_SDK_DIR, or OFF for the older mixer)")
   endif()
   enable_language(C)
-  # The engine is compiled unchanged; firmware_audio/ gives it time in 20 ms steps and a PCM queue
-  # in place of the console's audio task and I2S driver (the same port as PRG32-Construction-Kit's).
+  # The engine is compiled unchanged; firmware_audio/ replaces audio.c (the console's audio task, clock,
+  # and locks) and the I2S driver with time in 20 ms steps and a PCM queue, as the SDK's golden audio
+  # harness does on a host.
   add_library(prg32_firmware_audio STATIC
-      ${PRG32_AUDIO_DIR}/audio.c ${PRG32_AUDIO_DIR}/audio_assets.c ${PRG32_AUDIO_DIR}/audio_mixer.c
-      ${PRG32_AUDIO_DIR}/audio_synth.c ${PRG32_AUDIO_DIR}/audio_tracker.c src/core/firmware_audio/audio_port.c)
+      ${PRG32_AUDIO_DIR}/audio_assets.c ${PRG32_AUDIO_DIR}/audio_mixer.c ${PRG32_AUDIO_DIR}/audio_mod.c
+      ${PRG32_AUDIO_DIR}/audio_schedule.c ${PRG32_AUDIO_DIR}/audio_synth.c ${PRG32_AUDIO_DIR}/audio_tracker.c
+      src/core/firmware_audio/audio_port.c)
   target_include_directories(prg32_firmware_audio
       PRIVATE src/core/firmware_audio/shim ${PRG32_AUDIO_DIR}
       PUBLIC src/core/firmware_audio ${PRG32_AUDIO_DIR}/include)

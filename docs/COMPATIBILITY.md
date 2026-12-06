@@ -14,18 +14,20 @@ PRG32-QT targets portable ABI-table PRG32 cartridges and follows the public PRG3
   HID) with the firmware's deadzone of 12; a resting stick, or no stick, derives the axes from the directions, as
   on a board without one. The other platform backends report no stick. Buttons C, D, L, and R are bits 7 to 10.
 - Provided features exactly matching the implemented public PRG32 ABI: audio, multiplayer, metrics,
-  audio-plus, tilemap, platformer, sprites, saves (`1 << 9`), and read_key (`1 << 19`). The entries of
-  audio_buses, audio_schedule, audio_voices, audio_mod, audio_mix and audio_handles (#151 to #178) and of
-  read_mouse (#180) are installed so the table has the ABI 1.16 layout, but their feature bits are not set: a
-  cartridge that requires one is refused at load. If one is called anyway, it does nothing and returns 0 for
-  counts and the clock, `0xffffffff` from `prg32_audio_mod_position()`, `-1` from the calls that report a refusal,
-  and, for `prg32_read_mouse()`, a zeroed record and 0 (no mouse).
+  audio-plus, tilemap, platformer, sprites, saves (`1 << 9`), and read_key (`1 << 19`). With the firmware audio
+  engine (`PRG32QT_FIRMWARE_AUDIO`, the default) also audio_pcm16 to audio_handles (`1 << 10` to `1 << 18`): calls
+  #151 to #178 run on the engine of PRG32 SDK `development` `41769e3`. read_mouse (#180) is installed so the
+  table has the ABI 1.16 layout, but its feature bit is not set: a cartridge that requires it is refused at load,
+  and a call returns a zeroed record and 0 (no mouse). Without the firmware audio engine, #151 to #178 are
+  installed the same way: 0 for counts and the clock, `0xffffffff` from `prg32_audio_mod_position()`, and `-1`
+  from the calls that report a refusal.
 - Saves (calls #144 to #150): the firmware's limits (slots 0 to 8, 16 KiB a save, 64 KiB stored per application,
   64 saves and 262,112 stored bytes in all), errors, and `.prg32sav` containers. An application is named as the
   console names it: the top-level `id` of the META block, otherwise `name:` and the header name. Each save is one
   file under `PRG32Saves/` in the app data folder; the timestamp is 0, as on the firmware.
-- Typed keys (call #179): up to 32 characters wait, typed by the device protocol's TYPE message; keys typed before
-  a cartridge loads are dropped. PRG32-Qt's own keyboard and touch controls press buttons only and type nothing.
+- Typed keys (call #179): up to 32 characters wait, typed by the device protocol's TYPE message, by
+  `POST /api/type` with the same rules, and by a physical keyboard in the player, which also presses the buttons
+  its keys map to; keys typed before a cartridge loads are dropped. Touch controls press buttons only.
 - Input rules of PRG32 Phase E: the cartridge sees one input snapshot per frame, after LEFT with RIGHT and UP with
   DOWN cancel (`prg32_input_cancel_opposing()`), and a KEY press stays down until its hold has passed and two frames
   have read it.
