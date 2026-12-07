@@ -36,4 +36,6 @@ the queue can fill while the engine streams.
 - Whole Store, Release headless runner, Accurate, 900 frames, media verification and input sweep:
   `catalog=39 passed=37 skipped_nonportable=2 failed=0`, every row identical to the ABI 1.17 run
   ([store-accurate.txt](store-accurate.txt)): the headless path does not use the wall clock.
-- No listening check is recorded by these counters; the iPhone 12 still cannot run Pompeii at 30 FPS.
+- Listening check (2026-12-07): the user listened to Pompeii on the iPhone 12 Pro Max's built-in speaker with the
+  final build and reported it sounds clean (before: hiss and cracks). The iPhone 12 still cannot run Pompeii at
+  30 FPS.

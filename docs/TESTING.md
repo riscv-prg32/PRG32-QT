@@ -13,6 +13,8 @@ wall clock and uses a 250 ms device buffer. Details and counters:
 - macOS app (unoptimized build, 7 FPS on Pompeii): continuous after a 4,096-frame underrun at start.
 - Core CTest 5 of 5 (new `testFirmwareAudioAdvanceTo`), macOS app CTest 8 of 9 passed with multiplayer skipped,
   iOS signed Release built; Store Accurate `catalog=39 passed=37 skipped_nonportable=2 failed=0`, identical rows.
+- Listening check: on the iPhone's built-in speaker the user reported Pompeii clean with the final build (hiss and
+  cracks before).
 - No other platform was built.
 
 ## ABI 1.17, `prg32_debug()` (2026-12-07)
