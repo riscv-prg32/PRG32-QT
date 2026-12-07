@@ -101,6 +101,19 @@ after the last change to that file. It needs `read_key` and has hash `0x61cd4735
 - Not run here: Windows, Linux, Raspberry Pi OS, Android, Android TV and Apple TV (no kits installed; CI builds
   them), and the iOS simulator. No game controller was connected, so the cancel rule was checked for controllers
   only in the core tests. Nobody checked audio by ear.
+## SDK `development` (`d57c705`, ABI 1.16) alignment (2026-12-07)
+
+Against PRG32 SDK `development` `d57c705` (Bluetooth removed; MOD effect EFx in the firmware audio engine, feature
+`1 << 22`, so `cart_abi_features` is `0x6fffdd`). Apple M4 Max, macOS 26, Homebrew Qt 6, Release.
+
+- Portable core fetched through `PRG32_SDK_REVISION` (`-DPRG32QT_BUILD_APP=OFF`): CTest 4 of 4.
+- Desktop app and tests: CTest 8 of 8 (`prg32qt_multiplayer` skipped its network part without a URL).
+- Whole Store, 900 frames: `catalog=38 passed=36 skipped_nonportable=2 failed=0` (the two legacy cartridges
+  `space_invaders` and `terraforge`).
+- `scripts/store-multiplayer.py` with local-network discovery against a local PRG32 multiplayer server: `passed=8
+  failed=0`; the five-target room (QEMU, ESP32-C6, ESP32-P4, PRG32-Qt, PRG32-iOS) is recorded in PRG32's
+  `evidence/platform-alignment-2026-12-07/`.
+
 ## SDK `development` (`41769e3`, ABI 1.16) alignment (2026-12-06)
 
 Measured on the `iphone-multiplayer-check` branch before it was merged with the Phase E work above; that build

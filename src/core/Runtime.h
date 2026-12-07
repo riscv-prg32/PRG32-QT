@@ -94,12 +94,18 @@ class Runtime {
      */
     static constexpr uint32_t FeatureSaveMinInterval = 1u << 21;
     /**
+     * PRG32_FEATURE_AUDIO_MOD_INVERT_LOOP: the MOD player performs EFx, which inverts the bytes of a sample's
+     * loop in a RAM copy (PRG32 Phase D increment 19). It adds no table entry, so the ABI stays 1.16.
+     */
+    static constexpr uint32_t FeatureAudioModInvertLoop = 1u << 22;
+    /**
      * The audio features of ABI 1.10-1.15. The firmware's own engine (FirmwareAudio, built with
      * PRG32QT_FIRMWARE_AUDIO) implements their calls #151-#178; without it they are not provided.
      */
     static constexpr uint32_t FirmwareEngineAudioFeatures =
         FeatureAudioPcm16 | FeatureAudioBuses | FeatureAudioSchedule | FeatureAudioVoices | FeatureAudioMod |
-        FeatureAudioLongSamples | FeatureAudioModExtended | FeatureAudioMix | FeatureAudioHandles;
+        FeatureAudioLongSamples | FeatureAudioModExtended | FeatureAudioMix | FeatureAudioHandles |
+        FeatureAudioModInvertLoop;
     /**
      * Features this host implements. prg32_read_mouse() #180 is installed so the table matches ABI 1.16,
      * but its feature bit is not set: no host mouse is mapped. The audio entries #151-#178 are provided

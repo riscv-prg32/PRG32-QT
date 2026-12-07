@@ -4,6 +4,12 @@ All notable changes to PRG32-QT will be documented here. The project follows Sem
 
 ## [Unreleased]
 
+- `PRG32_SDK_REVISION` moves to `development` `d57c705` (Bluetooth removed, the asynchronous display flush and the
+  free-heap targets are firmware-only and change nothing here). The firmware audio engine of that revision performs
+  the MOD effect EFx, which inverts a sample's loop bytes in a RAM copy (PRG32 Phase D increment 19), so the feature
+  bit `PRG32_FEATURE_AUDIO_MOD_INVERT_LOOP` (`1 << 22`) is provided with the engine. ABI 1.16 and its hash are
+  unchanged; `cart_abi_features` becomes `0x6fffdd` with the firmware audio engine.
+
 - The per-call instruction budget is now 100 million for `init`, `update` and `draw` (was 20 million for `init`
   and 10 million for `update` and `draw`), named `Runtime::InitInstructionBudget` and
   `Runtime::CallInstructionBudget`. Pompeii 2.2.0 retires up to 9.6 million instructions in one update plus draw

@@ -508,8 +508,9 @@ static void testAbi116Table() {
     // read_mouse (bit 20) is not provided. audio_pcm16 (bit 10) to audio_handles (bit 18) are provided
     // exactly when the firmware audio engine performs ABI #151-#178.
     constexpr uint32_t ReadMouse = 1u << 20;
+    // audio_mod_invert_loop (bit 22) comes with the engine too (PRG32 Phase D increment 19).
     constexpr uint32_t EngineAudio = (1u << 10) | (1u << 11) | (1u << 12) | (1u << 13) | (1u << 14) |
-                                     (1u << 15) | (1u << 16) | (1u << 17) | (1u << 18);
+                                     (1u << 15) | (1u << 16) | (1u << 17) | (1u << 18) | (1u << 22);
     static_assert((Runtime::ProvidedFeatures & ReadMouse) == 0);
     static_assert(Runtime::FirmwareEngineAudioFeatures == EngineAudio);
 #ifdef PRG32QT_FIRMWARE_AUDIO
