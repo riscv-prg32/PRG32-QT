@@ -450,6 +450,37 @@ static void testFirmwareAudioTrustBoundary() {
         firmware.take();
     }
 }
+// advanceTo(): the live app's real-time clock renders ahead of the frames, in whole milliseconds, never
+// twice.
+static void testFirmwareAudioAdvanceTo() {
+    constexpr uint64_t Millisecond = 1000000ull;
+    constexpr size_t StereoValuesPerFrame = 2;
+    TestCode code;
+    code.begin();
+    code.end();
+    const uint32_t updateOffset = code.begin();
+    code.end();
+    auto cart = testCartridge(code, updateOffset, updateOffset);
+    assert(cart);
+    std::vector<uint8_t> image(sizeof(CartHeaderV2) + code.words.size() * 4);
+    Runtime runtime;
+    NullAudioSink silent;
+    runtime.setAudioSink(&silent);
+    FirmwareAudio firmware;
+    std::string error;
+    assert(firmware.attach(runtime, *cart, image, error));
+    assert(runtime.load(*cart, error) && runtime.init(error));
+    firmware.advanceTo(120 * Millisecond + Millisecond / 2);
+    assert(firmware.audioNanoseconds() == 120 * Millisecond);
+    // The engine mixes whole 20 ms buffers: 120 ms is six of them, 2646 frames at 22050 Hz.
+    assert(firmware.take().size() == size_t(FirmwareAudio::SampleRate) * 120 / 1000 * StereoValuesPerFrame);
+    // An earlier time, and a frame whose start (33 ms) the clock has passed, render nothing more.
+    firmware.advanceTo(60 * Millisecond);
+    assert(runtime.frame(0, error));
+    firmware.frameDone();
+    assert(firmware.audioNanoseconds() == 120 * Millisecond);
+    assert(firmware.take().empty());
+}
 // ABI #151-#178 reach the firmware engine (components/prg32_audio of PRG32 SDK development 41769e3).
 static void testFirmwareAudioExtendedCalls() {
     constexpr uint32_t Results = TestLoadAddress + 0xa00u;
@@ -1044,6 +1075,7 @@ int main() {
 #ifdef PRG32QT_FIRMWARE_AUDIO
     testFirmwareAudioTrustBoundary();
     testFirmwareAudioExtendedCalls();
+    testFirmwareAudioAdvanceTo();
 #endif
     testCallInstructionBudget();
     testAbi18Calls();

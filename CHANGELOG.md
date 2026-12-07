@@ -4,6 +4,16 @@ All notable changes to PRG32-QT will be documented here. The project follows Sem
 
 ## [Unreleased]
 
+- Crackling sound on slow devices fixed (Pompeii on an iPhone 12, whose frames take 40 to 50 ms). The app now keeps
+  the firmware audio engine 120 ms ahead of a wall clock (`FirmwareAudio::advanceTo()`), as the console's audio
+  task mixes on its own clock, instead of rendering only 33 ms per finished frame. The audio device buffer grows
+  from 2048 frames to 250 ms, and the device is given only queued sound while the engine streams, because Qt
+  refills it from the GUI thread that a heavy frame blocks. On the iPhone, Pompeii went from about 0.75 s of
+  silence in its first 7 s (and gaps every few seconds) to no underrun and no drop in 50 s. The headless runner
+  is unchanged and stays deterministic.
+- `/api/runtime` reports `diag.frame_us`, `diag.fps` and an `audio_output` object with the output queue,
+  drop and underrun counters.
+
 - PRG32 ABI 1.17 (hash `0xfe1f7da3`, 182 entries; PRG32 `development` `398299d`, PR #60). Index 181 is
   `prg32_debug(const char *format, ...)`, a `core` entry without a feature bit: the host formats the line like C
   `printf()` from the RV32 ILP32 variadic arguments, cuts a line over 255 bytes to 252 bytes and `...` as the

@@ -153,6 +153,19 @@ AppController::AppController(QObject* p)
         releaseExpiredRemoteKeys();
 #ifdef PRG32QT_FIRMWARE_AUDIO
         firmwareAudio_.frameDone(); // a frame ran (or was stepped through): its audio
+        if (audioClockPending_) {
+            // Start the clock at the first frame after a load or resume: init and that frame can take
+            // hundreds of milliseconds, which would otherwise stay queued as latency for the whole run.
+            audioClockBaseNanoseconds_ = firmwareAudio_.audioNanoseconds();
+            audioClock_.restart();
+            audioClockPending_ = false;
+        }
+        if (!debugEnabled_) {
+            // As the console's audio task, mix on the real-time clock: a frame that runs late (Pompeii on an
+            // iPhone 12 takes up to 49 ms) must not leave the output device without samples.
+            const uint64_t wallNanoseconds = uint64_t(std::max<qint64>(0, audioClock_.nsecsElapsed()));
+            firmwareAudio_.advanceTo(audioClockBaseNanoseconds_ + wallNanoseconds + AudioLeadNanoseconds);
+        }
         audio_->pushFirmwarePcm(firmwareAudio_.take());
 #endif
         ++frameCount_;
@@ -422,6 +435,7 @@ bool AppController::loadBytes(const QByteArray& d, const QString& suggestedName)
     updateFrame();
     if (debugEnabled_)
         inspectMemory(QString("0x%1").arg(rt_.guestBase(), 8, 16, QChar('0')), 128);
+    restartAudioClock();
     timer_.start();
     running_ = true;
     paused_ = false;
@@ -485,9 +499,15 @@ void AppController::resume() {
         return;
     ignoreBreakpointOnce_ = debugBreakpoints_.contains(debugExecutionAddress());
     paused_ = false;
+    restartAudioClock();
     timer_.start();
     emit pausedChanged();
     setStatus(QString("Running %1").arg(cartridgeName_));
+}
+void AppController::restartAudioClock() {
+    // The next finished frame starts the clock from the engine's time then: paused time and the queue cleared
+    // at a pause are not made up afterwards.
+    audioClockPending_ = true;
 }
 void AppController::setDebugEnabled(bool enabled) {
     if (debugEnabled_ == enabled)
@@ -867,23 +887,38 @@ QJsonObject AppController::runtimeJson() const {
         {"audio_size", rt_.cartridge().audio() ? int(rt_.cartridge().audio()->samples.size()) : 0},
         {"audio", bool(rt_.cartridge().audio())},
         {"generation", int(frameCount_ ? 1 : 0)}};
-    return {
-        {"name", "PRG32"},
-        {"firmware_version", "qt-" PRG32QT_VERSION},
-        {"cart_magic", "PRG2"},
-        {"cart_abi_major", 1},
-        {"cart_abi_minor", prg32::Runtime::AbiMinorVersion},
-        {"cart_abi_hash", double(prg32::Runtime::CurrentAbiHash)},
-        {"cart_abi_features", double(prg32::Runtime::ProvidedFeatures)},
-        {"cart_load_addr", double(cartridgeLoadAddress)},
-        {"cart_max_size", double(prg32::Cartridge::MaximumGuestBytes)},
-        {"cart_ram_size", double(prg32::Cartridge::MaximumGuestBytes)},
-        {"cart_loaded", rt_.loaded()},
-        {"qemu", false},
-        {"cart", cart},
-        {"diag", QJsonObject{{"frame_count", double(frameCount_)}, {"input_state", double(input_.merged())}}},
-        {"multiplayer", multiplayerJson()},
-        {"host", "qt"}};
+    return {{"name", "PRG32"},
+            {"firmware_version", "qt-" PRG32QT_VERSION},
+            {"cart_magic", "PRG2"},
+            {"cart_abi_major", 1},
+            {"cart_abi_minor", prg32::Runtime::AbiMinorVersion},
+            {"cart_abi_hash", double(prg32::Runtime::CurrentAbiHash)},
+            {"cart_abi_features", double(prg32::Runtime::ProvidedFeatures)},
+            {"cart_load_addr", double(cartridgeLoadAddress)},
+            {"cart_max_size", double(prg32::Cartridge::MaximumGuestBytes)},
+            {"cart_ram_size", double(prg32::Cartridge::MaximumGuestBytes)},
+            {"cart_loaded", rt_.loaded()},
+            {"qemu", false},
+            {"cart", cart},
+            {"diag",
+             QJsonObject{{"frame_count", double(frameCount_)},
+                         {"input_state", double(input_.merged())},
+                         {"frame_us", double(lastExecutionMicroseconds_)},
+                         {"fps", framesPerSecond_}}},
+            {"audio_output", audioOutputJson()},
+            {"multiplayer", multiplayerJson()},
+            {"host", "qt"}};
+}
+QJsonObject AppController::audioOutputJson() const {
+    // What the output device has taken from the firmware engine's queue (QtAudioEngine::DeviceStatus).
+    const QtAudioEngine::DeviceStatus status = audio_->deviceStatus();
+    return {{"device", status.device},
+            {"state", status.state},
+            {"processed_us", double(status.processedUs)},
+            {"firmware_frames", double(status.firmwareFrames)},
+            {"queued_frames", double(status.queuedFrames)},
+            {"dropped_frames", double(status.droppedFrames)},
+            {"underrun_device_frames", double(status.underrunDeviceFrames)}};
 }
 QJsonObject AppController::multiplayerJson() const {
     // The peer count is read on the service's own real-time clock, so the runtime time passed here is unused.

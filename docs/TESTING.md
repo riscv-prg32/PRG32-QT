@@ -2,6 +2,19 @@
 
 PRG32-QT uses layered validation.
 
+## Audio on a wall clock: Pompeii on the iPhone (2026-12-07)
+
+Pompeii crackled on an iPhone 12 Pro Max: its frames take 40 to 50 ms there, the engine rendered 33 ms per frame,
+and Qt refilled a 43 ms device buffer from the blocked GUI thread. The app now keeps the engine 120 ms ahead of a
+wall clock and uses a 250 ms device buffer. Details and counters:
+[evidence/ios-audio-clock-2026-12-07](evidence/ios-audio-clock-2026-12-07/checks.md).
+
+- iPhone, Pompeii title screen: underruns went from 36,446 device frames in 7 s to none in 54 s, with no drop.
+- macOS app (unoptimized build, 7 FPS on Pompeii): continuous after a 4,096-frame underrun at start.
+- Core CTest 5 of 5 (new `testFirmwareAudioAdvanceTo`), macOS app CTest 8 of 9 passed with multiplayer skipped,
+  iOS signed Release built; Store Accurate `catalog=39 passed=37 skipped_nonportable=2 failed=0`, identical rows.
+- No other platform was built.
+
 ## ABI 1.17, `prg32_debug()` (2026-12-07)
 
 The runtime installs the ABI 1.17 table of PRG32 `development` `398299d` (182 entries, hash `0xfe1f7da3`, ABI 1.16

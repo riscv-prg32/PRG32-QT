@@ -34,6 +34,17 @@ class FirmwareAudio {
      *  N x 33 ms, and every audio call made by init or by that frame takes effect at its
      *  start, whatever the instruction count. The engine renders whole 20 ms buffers. */
     void frameDone();
+    /**
+     * Render up to `nanoseconds` of cartridge time, in whole milliseconds, when that is later than the frames
+     * have reached; earlier times do nothing. On the console the audio task mixes on its own real-time clock,
+     * so a frame that runs late never starves the speaker. The live app calls this with its wall clock (plus
+     * a small lead) to do the same; the headless runner does not, so its output stays deterministic.
+     */
+    void advanceTo(uint64_t nanoseconds);
+    /** Cartridge time the engine has rendered up to, in nanoseconds since attach. */
+    uint64_t audioNanoseconds() const {
+        return audioNanoseconds_;
+    }
     /** Interleaved signed 16-bit stereo frames mixed since the last take (left, right, ...). */
     std::vector<int16_t> take();
     /** 64-bit FNV-1a over every sample mixed since attach (equal on every build of the same sound). */

@@ -209,6 +209,8 @@ class AppController : public QObject {
     Q_INVOKABLE void runPerformanceTest();
     /** Multiplayer state for `/api/runtime`: server in use, whether it is local, player ID (0 until
      * `welcome`), and the number of live peers. */
+    /** The audio output's queue and underrun counters for `/api/runtime` (`audio_output`). */
+    QJsonObject audioOutputJson() const;
     QJsonObject multiplayerJson() const;
     /** Typed multiplayer server address, normalized; empty when none is set. */
     QString multiplayerServerUrl() const;
@@ -333,6 +335,22 @@ class AppController : public QObject {
     int debugInstructionsPerFrame_ = 8192;
     uint64_t frameCount_ = 0;
     QElapsedTimer frameRateTimer_;
+    /**
+     * Real time since the cartridge started or resumed. The firmware audio engine is kept
+     * AudioLeadNanoseconds ahead of it, as the console's audio task mixes on its own clock.
+     */
+    QElapsedTimer audioClock_;
+    /** Engine time, in nanoseconds, when audioClock_ was last restarted. */
+    uint64_t audioClockBaseNanoseconds_ = 0;
+    /**
+     * Sound queued ahead of real time: more than the 49 ms the slowest measured frame takes (Pompeii on an
+     * iPhone 12), so a late frame does not empty the output device's queue.
+     */
+    static constexpr uint64_t AudioLeadNanoseconds = 120'000'000ull;
+    /** audioClock_ starts at the next finished frame (set at load and resume). */
+    bool audioClockPending_ = true;
+    /** Have the next finished frame restart audioClock_ from the engine's time (load and resume). */
+    void restartAudioClock();
     int framesPerSecond_ = 0;
     int frameRateCount_ = 0;
     qint64 lastExecutionMicroseconds_ = 0;

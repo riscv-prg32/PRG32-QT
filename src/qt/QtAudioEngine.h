@@ -41,7 +41,7 @@ class QtAudioEngine final : public QIODevice, public prg32::AudioSink {
         return 32768 + QIODevice::bytesAvailable();
     }
     /** The PRG32 firmware audio engine's output (22050 Hz interleaved stereo): played as it is,
-     *  resampled to the device. The queue holds at most half a second; the oldest frames beyond
+     *  resampled to the device. The queue holds at most one second; the oldest frames beyond
      *  that are dropped and counted, which is expected only when frames outrun real time. */
     void pushFirmwarePcm(const std::vector<int16_t>& stereo);
     /** Forget queued firmware PCM: a new cartridge, stop, or pause must not play the old sound. */

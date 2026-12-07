@@ -134,7 +134,9 @@ With `PRG32QT_FIRMWARE_AUDIO=ON`, the default, `FirmwareAudio` makes the sound a
 
 The engine trusts the layout of an `AUD0` block, so `FirmwareAudio::attach` gives it a block only when the PRG2 header sets the audio flag and `AudioBlock::parse` accepted that block. This matches the console's flag check; any other trailing `AUD0` bytes are ignored.
 
-`QtAudioEngine` queues at most half a second of engine PCM and resamples it to the device. Loading a cartridge, stopping, or pausing clears the queue. At the 33 ms precise timer the queue stays small. In Unlimited mode frames outrun real time, so the oldest queued audio is dropped and counted: sound there is not a faithful recording of the run. Use `prg32qt-headless --audio-wav` for that.
+On the console the audio task mixes on its own real-time clock, so a slow frame never starves the speaker. The app does the same: after each frame, `AppController` calls `FirmwareAudio::advanceTo()` with a wall clock (`audioClock_`) plus a 120 ms lead, so the engine renders up to real time even when frames run late (Pompeii on an iPhone 12 takes 40 to 50 ms a frame). The clock starts at the first finished frame after a load or resume, so init and paused time are neither queued as latency nor made up afterwards. The frame-based schedule above still applies when frames keep up, and in debug mode the app keeps to it alone. `prg32qt-headless` never calls `advanceTo()`, so its PCM, hash and WAV stay deterministic.
+
+`QtAudioEngine` queues at most one second of engine PCM and resamples it to the device. Loading a cartridge, stopping, or pausing clears the queue. Qt fills the device buffer from the GUI thread, which a heavy frame blocks, so the buffer is 250 ms; while the engine streams, `readData()` returns only the frames the queue can fill, so the device buffer holds queued sound rather than silence. An empty queue still gets a full request of silence, counted in `underrun_device_frames`. In Unlimited mode frames outrun real time, so the oldest queued audio is dropped and counted: sound there is not a faithful recording of the run. Use `prg32qt-headless --audio-wav` for that.
 
 ### Scores and metrics
 
