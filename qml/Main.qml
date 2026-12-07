@@ -111,6 +111,8 @@ ApplicationWindow {
                 event.accepted=true
                 return
             }
+            // A key also types its character for prg32_read_key (ABI #179), as a USB keyboard does.
+            appController.typeKey(event.key, event.text)
             const m=root.keyboardMask(event.key)
             if(m){appController.setKeyboardButton(m,true);event.accepted=true}
         }

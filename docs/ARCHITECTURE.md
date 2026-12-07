@@ -14,7 +14,7 @@ PRG32-QT is deliberately split into a Qt-free portable guest runtime and a thin 
 
 `VirtualClock` and the ESP32-C6 timing profile separate guest execution time from host wall time. In the default
 accurate mode, `cycle` is accumulated effective ESP32-C6 work, `time` is virtual nanoseconds derived from that
-clock, and `instret` remains the retired guest instruction count. Instruction classes and ABI #0-#143 local work
+clock, and `instret` remains the retired guest instruction count. Instruction classes and ABI #0-#180 local work
 receive deterministic charges. Network latency and host rendering latency never alter guest virtual time.
 
 Downloaded cartridge bytes are never treated as host-native code.
@@ -33,22 +33,49 @@ host-call addresses. Current ABI hash `0x61cd4735` is accepted, and so are the c
 prefix of the 1.16 table (`Runtime::abiHashCompatible()`).
 
 The provided feature mask intentionally includes only implemented public PRG32 services: audio, multiplayer,
-metrics, extended audio, tile maps, platform helpers, sprites, saves, and read_key. Wi-Fi and the keyboard/text-input
-screens keep safe unavailable/stub semantics and are not advertised. The audio entries of ABI 1.10 to 1.15 (#151 to
-#178) and `prg32_read_mouse()` (#180) exist only so the table has the 1.16 layout; their features are not
-advertised, so the loader refuses a cartridge that requires them.
+metrics, extended audio, tile maps, platform helpers, sprites, saves, the save minimum interval, and read_key,
+and, with the firmware audio
+engine (`PRG32QT_FIRMWARE_AUDIO`, the default), the audio features of ABI 1.10 to 1.15. Wi-Fi and the
+keyboard/text-input screens keep safe unavailable/stub semantics and are not advertised. `prg32_read_mouse()` (#180)
+exists only so the table has the 1.16 layout; its feature is not advertised, so the loader refuses a cartridge that
+requires it.
+
+The audio calls #151 to #178 are installed in `Runtime` with neutral results; with the firmware audio engine,
+`FirmwareAudio`'s after-hook hands each one to the engine of PRG32 SDK `development` (`audio_mixer`,
+`audio_schedule`, `audio_mod`, `audio_synth`, `audio_tracker`), rendered in 20 ms steps at 22,050 Hz, and returns
+the engine's result. In that revision `audio.c` is FreeRTOS code, so `audio_port.c` replaces it, as the SDK's golden
+audio harness does.
 
 ### Saves and typed keys
 
 `SaveStore` (`src/core/SaveStore.*`) implements save ABI 1.9 without Qt: it holds each save as its `.prg32sav`
 container, applies the firmware's slot, size, quota and room limits, gives every write the next sequence number,
-and names an application with a port of the firmware's META scanner. `AppController` restores the containers from
-`PRG32Saves/` in the app data folder at start-up and installs a persistence hook that writes each save to its own
-file (`QSaveFile`) before the store accepts it; a failed write returns `PRG32_SAVE_ERR_IO` and keeps the old save.
-The device protocol's SAVE_LIST, SAVE_EXPORT, SAVE_IMPORT and SAVE_DELETE messages work on the same store.
+and names an application with a port of the firmware's META scanner. It also follows PRG32 Phase F increments 11
+and 12 (`prg32_save.c` at PRG32 `development` `2c75b69`):
 
-`Runtime` keeps the typed-key queue of `prg32_read_key()`: 32 keys, filled whole or not at all by the TYPE message,
-emptied when a cartridge loads.
+- A cartridge write or host import equal to the stored save (length, schema, timestamp for an import, payload)
+  stores nothing, keeps the stored sequence, returns 0 and is counted in `skipped`.
+- A cartridge's changed write of a slot less than `SaveStore::MinIntervalMs` (1000 ms) after that slot's last
+  committed write returns `PRG32_SAVE_ERR_BUSY` (-8), stores nothing and is counted in `busy`. The time is kept per
+  application and slot in RAM, survives a delete, starts at zero when the store is created (the host's "boot"),
+  and is compared modulo 2^32 like the firmware's millisecond clock. Equal writes are compared first and never
+  refused; host imports and deletes are not limited and do not start the time; a refused write does not restart
+  it. The feature bit `PRG32_FEATURE_SAVE_MIN_INTERVAL` (`1 << 21`) is provided; the ABI stays 1.16.
+- `SaveStore::stats()` counts `appends` (writes, imports and deletes that changed the store), `failures` (refused
+  persistence), `skipped` and `busy`.
+
+`SaveFiles` (`src/qt/SaveFiles.*`) keeps the store in `PRG32Saves/` in the per-user app data folder, one file per
+save named `<identity in hexadecimal>-<slot>.prg32sav`. `AppController` calls `SaveFiles::attach()` at start-up: it
+restores every file, skips damaged ones with a warning, and installs the persistence hook that writes each save
+before the store accepts it. Each file is replaced atomically: `QSaveFile` writes a temporary file next to it,
+flushes it to the disk on commit and renames it over the old one, so a crash leaves every save old or new, never
+mixed. A failed write returns `PRG32_SAVE_ERR_IO` and keeps the old save. The device protocol's SAVE_LIST,
+SAVE_EXPORT, SAVE_IMPORT and SAVE_DELETE messages work on the same store.
+
+`Runtime` keeps the typed-key queue of `prg32_read_key()`: 32 keys, filled whole or not at all by the TYPE message
+or `POST /api/type` (both through `AppController::typeRequest()`), one key at a time by a physical keyboard in the
+player, and emptied when a cartridge loads. `prg32qt-headless --save-dir` gives the runner the same one-file-per-save
+persistence as the app, written to a temporary file and renamed, without the explicit flush to the disk.
 
 ### Input rules
 

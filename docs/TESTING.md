@@ -2,6 +2,70 @@
 
 PRG32-QT uses layered validation.
 
+## Per-call instruction budget raised to 100 million (2026-12-07)
+
+`Runtime::InitInstructionBudget` and `Runtime::CallInstructionBudget` replace the literal 20 and 10 million budgets
+of `init`, `update` and `draw`. Pompeii 2.2.0 exceeded 10 million in play on PRG32-iOS, which shared the limit.
+
+- `testCallInstructionBudget`: a 12.6 million instruction call completes; a call that never returns stops with
+  "instruction budget exhausted". `ctest --output-on-failure` passes 4 of 4 in Release and in Debug. The working
+  tree also held the uncommitted Phase F save-store changes.
+- Whole Store, Release headless runner, 900 frames, media verification and input sweep, one shared package cache:
+  Accurate and Unlimited both `catalog=38 passed=36 skipped_nonportable=2 failed=0` (`space_invaders`,
+  `terraforge` non-portable). Graphics and audio counts were not compared row by row with the previous run. No
+  listening check. The scene in which Pompeii exceeded the old limit was not reproduced in the headless runner.
+- `scripts/check-docs.py` passes. Only macOS was built; the other platforms are left to CI.
+
+## Phase F save store: busy interval, equal-write skip, atomic files (2026-12-07)
+
+The save store follows PRG32 `development` `2c75b69` (Phase F increments 3 to 14): `PRG32_SAVE_ERR_BUSY`, feature
+`1 << 21`, equal writes and imports skipped, SAVE_LIST `store`, HELLO `uptime_ms`/`reset_reason`, and `SaveFiles`.
+Apple M4 Max, macOS 26. Details and records:
+[evidence/phase-f-saves-2026-12-07](evidence/phase-f-saves-2026-12-07/checks.md).
+
+- macOS app with Homebrew Qt 6 (`QT_ROOT=/opt/homebrew scripts/build-macos.sh`, `build-macos-saves`): CTest 8 of 8
+  (multiplayer skipped, no server named), including the new `prg32qt_save_files` and the golden `save_skip` and
+  `save_interval` ports in `prg32qt_core`. The Qt 6.8.3 kit in `~/Qt` still does not link on macOS 26 (AGL).
+- iOS: `scripts/build-ios.sh`, arm64 Release, unsigned: `BUILD SUCCEEDED`. Not installed on a device.
+- Linux core: Ubuntu 24.04 arm64 container, GCC 13.3, Release, `-Wall -Wextra`: CTest 4 of 4; the only warning is
+  an existing unused `rs1` in `Rv32Cpu.cpp`.
+- `clang-format` 18.1.8 (CI's version) and 23.1.7 dry runs and `scripts/check-docs.py` pass.
+- PRG32 `save-matrix` between PRG32-QT (`socket://127.0.0.1:8081`) and the QEMU ESP32-C3 machine
+  (`socket://127.0.0.1:5555`), both orders: 2 of 2 directed transfers equal each time. An equal import kept its
+  sequence and counted `skipped`; a save exported byte-identical after an app restart.
+- Whole Store, Release headless runner (`build-core-saves`), 900 frames, media verification and input sweep, one
+  shared package cache: Accurate and Unlimited both `catalog=38 passed=36 skipped_nonportable=2 failed=0`
+  (`space_invaders`, `terraforge` non-portable). Accurate graphics and audio counts are identical to the 2026-12-06
+  certification for all 36; 9 Unlimited rows differ slightly, as wall-clock-paced Unlimited runs do. A first run
+  with the unoptimized app-build runner timed out on Pompeii (120 s for 900 frames). No listening check.
+- Not built here: Windows, Linux Qt app, Raspberry Pi OS, Android, Android TV (no Android Qt kit) and Apple TV (no
+  tvOS Qt kit); CI builds them. The boards and the QEMU ESP32-C6 machine were not part of the matrix.
+
+## `development`: Phase E merged with the firmware audio engine and interpreter work (2026-12-06)
+
+`development` was created from `main` (pull request #6, Phase E) and merged with `iphone-multiplayer-check`. Where
+both implemented the same ABI 1.16 service (saves, typed keys, TYPE), `main`'s implementation was kept; the branch
+adds the firmware engine's audio calls #151-#178 (features `1 << 10` to `1 << 18`), `POST /api/type` and keyboard
+typing through `AppController::typeRequest()`, `prg32qt-headless --type`/`--save-dir`, the interpreter and
+palette-cache speed-ups, and the C.JALR fix. Apple M4 Max, macOS 26; iPhone 12 Pro Max.
+
+- Desktop Release build and CTest 7 of 7 (multiplayer on `wss://multi.prg32.uniparthenope.it`); GCC 13.3 core
+  build on Ubuntu 24.04 (arm64 container), no warnings, CTest 4 of 4; `clang-format` 18.1.8 and
+  `scripts/check-docs.py` pass.
+- `tests/io_protocol_check.py tests/fixtures/Asteroids.prg32` against the desktop app: all passed (KEY, TYPE,
+  SAVE_LIST/EXPORT/IMPORT/DELETE). `POST /api/type` typed `hi\n` (3 keys) after a reload and refused `é` with
+  400 `cannot type character 0xc3`. `/api/runtime`: hash `0x61cd4735`, minor 16, features `0xfffdd`.
+- SDK examples: `save_data_c` wrote `6e616d653a536176654461746143-0.prg32sav` with `--save-dir` and showed a
+  different screen on the second run; `moddemo` rendered 22,050 Hz stereo PCM at RMS 2423.
+- Whole Store, 900 frames, media verification and input sweep: Accurate and Unlimited both
+  `catalog=38 passed=36 skipped_nonportable=2 failed=0`, with every cartridge's graphics counts identical to the
+  branch's certification run. `scripts/store-multiplayer.py`, public server, 2 consoles: `passed=8 failed=0`.
+- iPhone 12 Pro Max, Release, team `B57UXM7RWR`: Sensational Soccer with two Mac consoles on the public server.
+  The Macs saw `peers=2 other_hosts=1`, the phone reported `peers=2` with its own player ID, about 30 FPS, and
+  features `0xfffdd`; `POST /api/type` typed 6 keys.
+- Not built here: Windows, Linux (Qt app), Raspberry Pi OS, Android, Android TV, and Apple TV (no kits); CI builds
+  them.
+
 ## Phase E input trace, ABI 1.16 (2026-12-06)
 
 Apple Silicon macOS 26.6.2, Homebrew Qt for the desktop app, Qt 6.8.3 (aqtinstall) for iOS. PRG32 checkout
@@ -37,6 +101,47 @@ after the last change to that file. It needs `read_key` and has hash `0x61cd4735
 - Not run here: Windows, Linux, Raspberry Pi OS, Android, Android TV and Apple TV (no kits installed; CI builds
   them), and the iOS simulator. No game controller was connected, so the cancel rule was checked for controllers
   only in the core tests. Nobody checked audio by ear.
+## SDK `development` (`41769e3`, ABI 1.16) alignment (2026-12-06)
+
+Measured on the `iphone-multiplayer-check` branch before it was merged with the Phase E work above; that build
+also advertised `read_mouse` (features `0x1fffdd`). The merged build is in the section above.
+
+Against PRG32 SDK `development` `41769e3`, fetched through `PRG32_SDK_REVISION` into a configured tree
+(`cmake -U PRG32_SDK_REVISION` refreshes a cache that still holds an older default). Apple M4 Max, macOS 26,
+Homebrew Qt 6 for the desktop build, Qt 6.8.3 (aqtinstall) for iOS.
+
+- Desktop app and tests, Release: build without new warnings; CTest 7 of 7 pass, `prg32qt_multiplayer` with
+  `PRG32QT_MULTIPLAYER_URL=wss://multi.prg32.uniparthenope.it`. New core tests: saves (limits, error codes,
+  container persistence across a new store), `read_key`/`read_mouse` (queue, saturation, NULL probe), and the
+  firmware engine's extended audio calls. `clang-format` 18.1.8 (CI's major) `--dry-run --Werror` over CI's file
+  list and `scripts/check-docs.py` pass.
+- Portable core with GCC 13.3 on Ubuntu 24.04 (arm64 Docker container, `-DPRG32QT_BUILD_APP=OFF`): no warnings,
+  CTest 4 of 4.
+- Whole Store from an empty cache, 900 frames, media verification and input sweep: Accurate and Unlimited both
+  `catalog=38 passed=36 skipped_nonportable=2 failed=0`; per-cartridge media and performance figures in
+  `docs/STORE-CERTIFICATION-2026-12-06-SDK-DEV-41769E3.md`. No listening check was performed.
+- Performance: the interpreter changes (one bounds check per access, a single 32-bit fetch, a palette-generation
+  cache for nearest-colour lookups) leave every Store cartridge's frames, PCM, instruction counts, and late frames
+  bit-identical to the previous build. On the Mac only Pompeii 2.2.0 needs more than 33 ms of host time per frame
+  (34 ms on average, 8.55 M guest instructions); it also exceeds the modelled ESP32-C6 budget on every frame, as
+  Entomo does, so both run below 30 FPS on the console as well.
+- SDK examples built with the ESP-IDF `riscv32-esp-elf` toolchain: `moddemo` (8-channel MOD, extended MOD feature)
+  plays; `save_data_c` keeps its counters across runs with `--save-dir`.
+- `scripts/store-multiplayer.py` on `wss://multi.prg32.uniparthenope.it`, 2 consoles: `passed=8 failed=0`.
+- iPhone 12 Pro Max (iPhone13,4, arm64), Release, development-signed by team `B57UXM7RWR` and installed over the
+  earlier build with `devicectl`. This time the phone answered HTTP from the Mac on the same Wi-Fi.
+  - `/api/runtime` reported ABI 1.16, hash `0x61cd4735`, features `0x1fffdd` (bits 0 to 20 less Wi-Fi and the
+    older keyboard service).
+  - Sensational Soccer 1.1.0 and Skipass Madness 2.1.0 on the phone, each with two Mac consoles of the same game on
+    the public server: the Mac consoles saw `peers=2 other_hosts=1`, and the phone's `/api/runtime` showed its own
+    player ID and `peers=2` for the whole run, so the phone both sent and received.
+  - Frame rate from `frame_count` over 10 s: Soccer and Skipass 30 FPS; Entomo, Galleria 2007, and OutBun about
+    30 FPS; Pompeii about 18 FPS (about 28 on the Mac).
+  - `POST /api/type` with `PRG32\n` returned `typed=6`; `é` returned 400 `cannot type character 0xc3`.
+  - Not verified on the phone: touch input (nothing was tapped), saves (no Store cartridge uses the save ABI yet),
+    and the device protocol's `TYPE` message, which listens on the phone's loopback only.
+- Not built here: Windows, Linux (Qt app), Raspberry Pi OS, Android, Android TV, and Apple TV. Only the macOS and
+  iOS Qt kits are installed; CI builds the other targets.
 
 ## iPhone multiplayer (2026-11-15)
 

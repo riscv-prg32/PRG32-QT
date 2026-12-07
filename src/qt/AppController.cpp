@@ -5,6 +5,7 @@
 #include "QtAudioEngine.h"
 #include "QtMultiplayerService.h"
 #include "RiscVDisassembler.h"
+#include "SaveFiles.h"
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -259,40 +260,68 @@ void AppController::noteRemoteKeysRead() {
 bool AppController::typeKeys(const std::vector<uint16_t>& keys, size_t& pending) {
     return rt_.typeKeys(keys, pending);
 }
+void AppController::typeKey(int key, const QString& text) {
+    // Keys with no printable text map to the PRG32_KEY_* values a USB keyboard gives on the console.
+    uint16_t typed = 0;
+    if (key == Qt::Key_Return || key == Qt::Key_Enter)
+        typed = prg32::Runtime::KeyEnter;
+    else if (key == Qt::Key_Backspace)
+        typed = prg32::Runtime::KeyBackspace;
+    else if (key == Qt::Key_Tab)
+        typed = prg32::Runtime::KeyTab;
+    else if (key == Qt::Key_Delete)
+        typed = prg32::Runtime::KeyDelete;
+    else if (text.size() == 1) {
+        // Only ASCII can be typed (prg32_input_type_char); any other character types nothing.
+        constexpr char16_t FirstNonAscii = 0x80;
+        const char16_t character = text.at(0).unicode();
+        if (character < FirstNonAscii)
+            typed = prg32::Runtime::typeCharacter(uint8_t(character));
+    }
+    if (typed == 0 || !rt_.loaded())
+        return;
+    // A key typed while the queue is full is dropped, as the console drops it.
+    size_t pending = 0;
+    rt_.typeKeys({typed}, pending);
+}
+QJsonObject AppController::typeRequest(const QByteArray& json) {
+    // prg32_type_request_apply(): 1 to 32 characters, each checked before any is queued.
+    QJsonParseError parseError;
+    const QJsonDocument document = QJsonDocument::fromJson(json, &parseError);
+    if (parseError.error != QJsonParseError::NoError || !document.isObject())
+        return {{"ok", false}, {"error", "invalid type request"}};
+    const QJsonValue textValue = document.object().value("text");
+    const QByteArray text = textValue.toString().toUtf8();
+    if (!textValue.isString() || text.isEmpty())
+        return {{"ok", false}, {"error", "missing text"}};
+    if (size_t(text.size()) > prg32::Runtime::TypeMaxCharacters)
+        return {{"ok", false}, {"error", "text too long"}};
+    std::vector<uint16_t> keys;
+    keys.reserve(size_t(text.size()));
+    for (const char character : text) {
+        const uint8_t byte = uint8_t(character);
+        const uint16_t key = prg32::Runtime::typeCharacter(byte);
+        if (key == 0) {
+            constexpr int HexDigits = 2;
+            constexpr int Hexadecimal = 16;
+            return {{"ok", false},
+                    {"error",
+                     QStringLiteral("cannot type character 0x%1")
+                         .arg(byte, HexDigits, Hexadecimal, QLatin1Char('0'))}};
+        }
+        keys.push_back(key);
+    }
+    size_t pending = 0;
+    if (!rt_.typeKeys(keys, pending))
+        return {{"ok", false}, {"error", "typed keys not read yet"}};
+    return {{"ok", true}, {"typed", int(keys.size())}, {"pending", int(pending)}};
+}
 QString AppController::savesPath() const {
     QString root = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
     return QDir(root).filePath(QStringLiteral("PRG32Saves"));
 }
 void AppController::loadSaves() {
-    const QDir directory(savesPath());
-    const QStringList files = directory.entryList({QStringLiteral("*.prg32sav")}, QDir::Files, QDir::Name);
-    for (const QString& name : files) {
-        QFile file(directory.filePath(name));
-        if (!file.open(QIODevice::ReadOnly))
-            continue;
-        const QByteArray bytes = file.read(prg32::SaveStore::HeaderSize + prg32::SaveStore::MaxSize + 1);
-        const auto* data = reinterpret_cast<const uint8_t*>(bytes.constData());
-        // A damaged file is skipped, as the firmware skips a container whose CRC fails.
-        if (const char* reason = saves_.restore(std::span<const uint8_t>(data, size_t(bytes.size()))))
-            qWarning("PRG32 save %s ignored: %s", qPrintable(name), reason);
-    }
-    // One file per save, named from the identity in hexadecimal so any printable identity is a safe name.
-    saves_.setPersist([this](const std::string& app, uint32_t slot, const std::vector<uint8_t>* container) {
-        const QString name = QStringLiteral("%1-%2.prg32sav")
-                                 .arg(QString::fromLatin1(QByteArray::fromStdString(app).toHex()))
-                                 .arg(slot);
-        QDir directory(savesPath());
-        if (!container)
-            return !directory.exists(name) || directory.remove(name);
-        if (!directory.mkpath(QStringLiteral(".")))
-            return false;
-        QSaveFile file(directory.filePath(name));
-        if (!file.open(QIODevice::WriteOnly))
-            return false;
-        const auto bytes =
-            QByteArray(reinterpret_cast<const char*>(container->data()), qsizetype(container->size()));
-        return file.write(bytes) == bytes.size() && file.commit();
-    });
+    SaveFiles(savesPath()).attach(saves_);
 }
 void AppController::setPreferredOrientation(const QString& orientation) {
     if (orientation != "auto" && orientation != "portrait" && orientation != "landscape")

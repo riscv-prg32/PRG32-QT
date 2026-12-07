@@ -1,0 +1,15 @@
+## import twice: the second is equal and skipped
+[OK] /private/tmp/claude-501/s/327034825735/scratchpad/persist.prg32sav: stored org.prg32.qtcheck slot 2 (200 bytes, sequence 9)
+[OK] /private/tmp/claude-501/s/327034825735/scratchpad/persist.prg32sav: stored org.prg32.qtcheck slot 2 (200 bytes, sequence 9)
+APPLICATION                              SLOT  BYTES SCHEMA SEQUENCE
+org.prg32.qtcheck                           2    200      3        9
+1 saves listed; 1 on the device, 312 of 262112 bytes used
+store: bank None generation None, None of None bank bytes written; 9 commits (last None us), 0 compactions (last None us, erase None us), mount None us, 0 flash failures, 1 writes equal to the stored save skipped, 0 refused as too soon (PRG32_SAVE_ERR_BUSY) since boot
+[OK] exported org.prg32.qtcheck slot 2 (200 bytes, schema 3) to /private/tmp/claude-501/s/327034825735/scratchpad/before.prg32sav
+## after quitting PRG32-QT (pid 62485) and launching it again (pid 62827)
+[OK] exported org.prg32.qtcheck slot 2 (200 bytes, schema 3) to /private/tmp/claude-501/s/327034825735/scratchpad/after.prg32sav
+export after restart: identical bytes (312 bytes)
+1 saves listed; 1 on the device, 312 of 262112 bytes used
+store: bank None generation None, None of None bank bytes written; 0 commits (last None us), 0 compactions (last None us, erase None us), mount None us, 0 flash failures, 0 writes equal to the stored save skipped, 0 refused as too soon (PRG32_SAVE_ERR_BUSY) since boot
+[OK] deleted org.prg32.qtcheck slot 2
+save files left: 0

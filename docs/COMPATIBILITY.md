@@ -14,18 +14,24 @@ PRG32-QT targets portable ABI-table PRG32 cartridges and follows the public PRG3
   HID) with the firmware's deadzone of 12; a resting stick, or no stick, derives the axes from the directions, as
   on a board without one. The other platform backends report no stick. Buttons C, D, L, and R are bits 7 to 10.
 - Provided features exactly matching the implemented public PRG32 ABI: audio, multiplayer, metrics,
-  audio-plus, tilemap, platformer, sprites, saves (`1 << 9`), and read_key (`1 << 19`). The entries of
-  audio_buses, audio_schedule, audio_voices, audio_mod, audio_mix and audio_handles (#151 to #178) and of
-  read_mouse (#180) are installed so the table has the ABI 1.16 layout, but their feature bits are not set: a
-  cartridge that requires one is refused at load. If one is called anyway, it does nothing and returns 0 for
-  counts and the clock, `0xffffffff` from `prg32_audio_mod_position()`, `-1` from the calls that report a refusal,
-  and, for `prg32_read_mouse()`, a zeroed record and 0 (no mouse).
+  audio-plus, tilemap, platformer, sprites, saves (`1 << 9`), read_key (`1 << 19`), and save_min_interval
+  (`1 << 21`, no new table entry). With the firmware audio
+  engine (`PRG32QT_FIRMWARE_AUDIO`, the default) also audio_pcm16 to audio_handles (`1 << 10` to `1 << 18`): calls
+  #151 to #178 run on the engine of PRG32 SDK `development` `41769e3`. read_mouse (#180) is installed so the
+  table has the ABI 1.16 layout, but its feature bit is not set: a cartridge that requires it is refused at load,
+  and a call returns a zeroed record and 0 (no mouse). Without the firmware audio engine, #151 to #178 are
+  installed the same way: 0 for counts and the clock, `0xffffffff` from `prg32_audio_mod_position()`, and `-1`
+  from the calls that report a refusal.
 - Saves (calls #144 to #150): the firmware's limits (slots 0 to 8, 16 KiB a save, 64 KiB stored per application,
   64 saves and 262,112 stored bytes in all), errors, and `.prg32sav` containers. An application is named as the
   console names it: the top-level `id` of the META block, otherwise `name:` and the header name. Each save is one
-  file under `PRG32Saves/` in the app data folder; the timestamp is 0, as on the firmware.
-- Typed keys (call #179): up to 32 characters wait, typed by the device protocol's TYPE message; keys typed before
-  a cartridge loads are dropped. PRG32-Qt's own keyboard and touch controls press buttons only and type nothing.
+  file under `PRG32Saves/` in the per-user app data folder, replaced atomically; the timestamp is 0, as on the
+  firmware. As since PRG32 Phase F increments 11 and 12, a write or import equal to the stored save stores nothing
+  and keeps its sequence, and a cartridge's changed write of a slot within 1000 ms of that slot's last write
+  returns `PRG32_SAVE_ERR_BUSY` (-8). The minimum interval starts again when the app starts.
+- Typed keys (call #179): up to 32 characters wait, typed by the device protocol's TYPE message, by
+  `POST /api/type` with the same rules, and by a physical keyboard in the player, which also presses the buttons
+  its keys map to; keys typed before a cartridge loads are dropped. Touch controls press buttons only.
 - Input rules of PRG32 Phase E: the cartridge sees one input snapshot per frame, after LEFT with RIGHT and UP with
   DOWN cancel (`prg32_input_cancel_opposing()`), and a KEY press stays down until its hold has passed and two frames
   have read it.
@@ -33,7 +39,11 @@ PRG32-QT targets portable ABI-table PRG32 cartridges and follows the public PRG3
 - `AUD0` packaged audio.
 - Device protocol `prg32-io-1.0` on loopback port 8081 with the HELLO capabilities `upload`, `run`, `debug`,
   `performance`, `keys`, `saves` and `type`: the firmware's upload, RUN, KEY, TYPE, SAVE_LIST, SAVE_EXPORT,
-  SAVE_IMPORT and SAVE_DELETE messages, with its replies and error texts.
+  SAVE_IMPORT and SAVE_DELETE messages, with its replies and error texts. HELLO `runtime` adds `uptime_ms` (since
+  the listener started) and `reset_reason` (always `UNKNOWN` on a host). The first SAVE_LIST page has `store` with
+  `appends`, `failures`, `skipped`, `busy`, `compactions` (always 0) and `dirty` (always false); the firmware's flash
+  bank fields (`bank`, `generation`, `bank_size`, `bank_end`, `mounts`, `formats` and the timings) are absent,
+  because a host keeps one file per save.
 - Device HTTP API for cartridge slots, upload/select, runtime/debug metadata, screenshots, performance, memory,
   and scores.
 - DNS-SD device advertisement `_prg32._tcp.local.` with API contract `prg32-http-1`; this is distinct from the

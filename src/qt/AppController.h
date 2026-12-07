@@ -194,6 +194,16 @@ class AppController : public QObject {
     Q_INVOKABLE void setDirectional(int);
     Q_INVOKABLE void setKeyboardButton(int, bool);
     Q_INVOKABLE void clearKeyboard();
+    /**
+     * A key typed on the player's keyboard, for prg32_read_key (ABI #179): `text` is the character the
+     * key produced, `key` its Qt::Key code for Enter, Backspace, Tab, and Delete.
+     */
+    Q_INVOKABLE void typeKey(int key, const QString& text);
+    /**
+     * The TYPE request of the device protocol and of POST /api/type: {"text": ...}. Returns
+     * {"ok":true,"typed":n,"pending":n}, or {"ok":false,"error":...} with the firmware's error text.
+     */
+    QJsonObject typeRequest(const QByteArray& json);
     Q_INVOKABLE void attachFrame(QObject*);
     Q_INVOKABLE void playStartupTone();
     Q_INVOKABLE void runPerformanceTest();

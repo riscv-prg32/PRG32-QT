@@ -80,7 +80,8 @@ void WebApiServer::serve(QTcpSocket* socket, const QByteArray& request) {
                                       qMakePair("POST", "/api/scores"),
                                       qMakePair("GET", "/api/memory"),
                                       qMakePair("GET", "/api/debug"),
-                                      qMakePair("POST", "/api/debug")})
+                                      qMakePair("POST", "/api/debug"),
+                                      qMakePair("POST", "/api/type")})
                 endpoints.append(
                     QJsonObject{{"method", entry.first}, {"path", entry.second}, {"available", true}});
             json(QJsonObject{{"ok", true}, {"service", "PRG32"}, {"endpoints", endpoints}});
@@ -129,6 +130,12 @@ void WebApiServer::serve(QTcpSocket* socket, const QByteArray& request) {
                 json(QJsonObject{{"ok", false}, {"error", error}});
             } else
                 json(QJsonObject{{"ok", true}});
+        } else if (method == "POST" && path == "/api/type") {
+            // Text for prg32_read_key (ABI #179), parsed and typed exactly as the TYPE protocol message.
+            const QJsonObject result = controller_->typeRequest(body);
+            if (!result.value("ok").toBool())
+                status = 400;
+            json(result);
         } else if (method == "POST" && path == "/api/debug") {
             QString error;
             const auto command = QJsonDocument::fromJson(body).object();

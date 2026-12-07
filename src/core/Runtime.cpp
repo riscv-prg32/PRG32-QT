@@ -132,6 +132,32 @@ uint8_t Runtime::tileAt(uint8_t layer, int x, int y) const {
 uint8_t Runtime::tileFlagsAt(uint8_t layer, int x, int y) const {
     return tileFlags_[tileAt(layer, x, y)];
 }
+uint16_t Runtime::typeCharacter(uint8_t character) {
+    constexpr uint8_t FirstPrintable = 32;
+    constexpr uint8_t LastPrintable = 126;
+    if (character >= FirstPrintable && character <= LastPrintable)
+        return character;
+    switch (character) {
+    case '\n':
+        return KeyEnter;
+    case KeyBackspace:
+        return KeyBackspace;
+    case '\t':
+        return KeyTab;
+    case KeyEscape:
+        return KeyEscape;
+    case KeyDelete:
+        return KeyDelete;
+    default:
+        return 0;
+    }
+}
+const uint8_t* Runtime::guestBytes(uint32_t address, uint32_t length) const {
+    const uint64_t offset = uint64_t(address) - base_;
+    if (address < base_ || offset + length > mem_.size())
+        return nullptr;
+    return mem_.data() + offset;
+}
 uint32_t Runtime::cancelOpposing(uint32_t input) {
     if ((input & ButtonLeft) && (input & ButtonRight))
         input &= ~(ButtonLeft | ButtonRight);
@@ -331,7 +357,8 @@ void Runtime::writeAbiTable() {
         wr32(mem_, o + 20 + i * 4, HostBase + i * 4);
 }
 bool Runtime::init(std::string& e) {
-    return loaded_ && cpu_.call(base_ + cart_.header().initOffset, guestPtr(abiOffset_), 20'000'000, e);
+    return loaded_ &&
+           cpu_.call(base_ + cart_.header().initOffset, guestPtr(abiOffset_), InitInstructionBudget, e);
 }
 bool Runtime::frame(uint32_t in, std::string& e) {
     if (!loaded_)
@@ -354,9 +381,9 @@ bool Runtime::frame(uint32_t in, std::string& e) {
     if (lastAudioUs_)
         advanceAudio(double(n - lastAudioUs_) / 1000.0);
     lastAudioUs_ = n;
-    if (!cpu_.call(base_ + cart_.header().updateOffset, guestPtr(abiOffset_), 10'000'000, e))
+    if (!cpu_.call(base_ + cart_.header().updateOffset, guestPtr(abiOffset_), CallInstructionBudget, e))
         return false;
-    if (!cpu_.call(base_ + cart_.header().drawOffset, guestPtr(abiOffset_), 10'000'000, e))
+    if (!cpu_.call(base_ + cart_.header().drawOffset, guestPtr(abiOffset_), CallInstructionBudget, e))
         return false;
     if (performanceMode_ == PerformanceMode::Esp32C6Accurate) {
         if (cpu_.virtualCycles() > nextFrameCycles_)
@@ -1618,7 +1645,8 @@ void Runtime::hostCallCore(uint32_t i) {
     case 152:
     case 163:
         // ABI #151 audio_set_bus_volume, #152 audio_set_channel_bus and #163 audio_mod_stop return void.
-        // Their features (audio_buses, audio_mod) are not provided, so nothing calls them; they do nothing.
+        // Without the firmware audio engine their features (audio_buses, audio_mod) are not provided, so
+        // nothing calls them; they do nothing. With it, FirmwareAudio's after-hook performs #151-#178.
         break;
     case 153:
     case 154:

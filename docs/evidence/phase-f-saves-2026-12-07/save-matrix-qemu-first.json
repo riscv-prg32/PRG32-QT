@@ -1,0 +1,64 @@
+{
+  "app": "org.prg32.savematrix",
+  "targets": [
+    "qemu",
+    "qt"
+  ],
+  "steps": [
+    {
+      "kind": "seed",
+      "source": "host",
+      "dest": "qemu",
+      "slot": 0,
+      "bytes": 16496,
+      "sequence": 5,
+      "seconds": 1.71,
+      "differences": []
+    },
+    {
+      "kind": "seed",
+      "source": "host",
+      "dest": "qt",
+      "slot": 1,
+      "bytes": 112,
+      "sequence": 5,
+      "seconds": 0.001,
+      "differences": []
+    },
+    {
+      "kind": "copy",
+      "source": "qemu",
+      "dest": "qt",
+      "slot": 0,
+      "bytes": 16496,
+      "sequence": 6,
+      "seconds": 0.007,
+      "differences": []
+    },
+    {
+      "kind": "copy",
+      "source": "qt",
+      "dest": "qemu",
+      "slot": 1,
+      "bytes": 112,
+      "sequence": 6,
+      "seconds": 0.022,
+      "differences": []
+    }
+  ],
+  "isolation": [
+    {
+      "target": "qemu",
+      "other_saves": 0,
+      "unchanged": true
+    },
+    {
+      "target": "qt",
+      "other_saves": 0,
+      "unchanged": true
+    }
+  ],
+  "cleanup": [],
+  "errors": [],
+  "passed": true
+}

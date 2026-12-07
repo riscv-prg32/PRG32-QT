@@ -1,0 +1,4 @@
+qt capabilities ['upload', 'run', 'debug', 'performance', 'keys', 'saves', 'type'] uptime_ms 20829 reset_reason UNKNOWN abi 16 features 0x2fffdd
+qemu capabilities ['upload', 'run', 'performance', 'keys', 'saves', 'audio_selftest', 'audio_stress', 'type'] uptime_ms 71381 reset_reason POWERON abi 1 features None
+qt qt-0.4.1-dev.24+g97e4290 qt
+qemu v1.8.1-69-gd24e17c-dirty esp32c3

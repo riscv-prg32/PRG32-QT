@@ -1,0 +1,5 @@
+[INFO] seed     host -> qemu     slot 0  16496 bytes, sequence 5, 1.71 s: equal except sequence and CRC
+[INFO] seed     host -> qt       slot 1    112 bytes, sequence 5, 0.00 s: equal except sequence and CRC
+[INFO] copy     qemu -> qt       slot 0  16496 bytes, sequence 6, 0.01 s: equal except sequence and CRC
+[INFO] copy       qt -> qemu     slot 1    112 bytes, sequence 6, 0.02 s: equal except sequence and CRC
+[OK] 2 of 2 directed transfers between qemu, qt equal except sequence and CRC; test saves deleted, other saves unchanged

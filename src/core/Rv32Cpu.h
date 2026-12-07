@@ -2,6 +2,7 @@
 #pragma once
 #include "PerformanceTiming.h"
 #include <array>
+#include <bit>
 #include <cstdint>
 #include <functional>
 #include <string>
@@ -99,13 +100,17 @@ class Rv32Cpu {
     }
 
   private:
+    /** True when `width` bytes starting at guest address `address` lie inside guest memory. */
+    bool inBounds(uint32_t address, uint32_t width) const;
     uint32_t sext(uint32_t v, unsigned bits) const;
     bool exec32(uint32_t ins, std::string& e);
     bool exec16(uint16_t ins, std::string& e);
     std::array<uint32_t, 32> x_{};
     uint32_t pc_ = 0, base_ = 0, hostBase_ = 0, hostCount_ = 0;
     uint32_t lastInstructionAddress_ = 0;
+    // A power of two: step() wraps the ring index with a mask.
     std::array<uint32_t, 64> instructionTrace_{};
+    static_assert(std::has_single_bit(std::tuple_size_v<decltype(instructionTrace_)>));
     size_t instructionTraceCount_ = 0;
     size_t instructionTraceNext_ = 0;
     uint64_t retired_ = 0;

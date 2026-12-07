@@ -59,6 +59,16 @@ class Runtime {
                                                                      0xe9738f6cu,
                                                                      0x202d7587u};
     static constexpr uint32_t HostBase = 0xf0000000u;
+    /**
+     * Instructions one guest call (init, update or draw) may retire before the runtime reports a hung
+     * cartridge. The ESP32-C6 console and the PRG32 ABI define no such limit, so this is only a hang
+     * detector, not a performance gate. Pompeii 2.2.0 retires up to 9.6 million instructions in one update
+     * plus draw and, on PRG32-iOS, exceeded the former 10 million per call during play. PRG32-iOS uses the
+     * same value.
+     */
+    static constexpr uint64_t CallInstructionBudget = 100'000'000u;
+    /** Budget for the cartridge's init call; the same hang detector as CallInstructionBudget. */
+    static constexpr uint64_t InitInstructionBudget = 100'000'000u;
     /** Entries in the installed ABI table: the count of prg32/abi/prg32_abi.json in firmware ABI 1.16. */
     static constexpr uint32_t AbiFunctionCount = 181u;
     /** Minor version of the installed ABI table. */
@@ -68,18 +78,51 @@ class Runtime {
                               FeatureTilemap = 1u << 6, FeaturePlatformer = 1u << 7, FeatureSprites = 1u << 8;
     /** PRG32_FEATURE_SAVES: the save calls #144-#150 (ABI 1.9). */
     static constexpr uint32_t FeatureSaves = 1u << 9;
+    /** PRG32_FEATURE_AUDIO_PCM16 to PRG32_FEATURE_AUDIO_HANDLES (ABI 1.10-1.15): the audio calls #151-#178.
+     */
+    static constexpr uint32_t FeatureAudioPcm16 = 1u << 10, FeatureAudioBuses = 1u << 11,
+                              FeatureAudioSchedule = 1u << 12, FeatureAudioVoices = 1u << 13,
+                              FeatureAudioMod = 1u << 14, FeatureAudioLongSamples = 1u << 15,
+                              FeatureAudioModExtended = 1u << 16, FeatureAudioMix = 1u << 17,
+                              FeatureAudioHandles = 1u << 18;
     /** PRG32_FEATURE_READ_KEY: prg32_read_key(), call #179 (ABI 1.16). */
     static constexpr uint32_t FeatureReadKey = 1u << 19;
     /**
-     * Features this host implements. The audio entries #151-#178 (features audio_buses to audio_handles)
-     * and prg32_read_mouse() #180 are installed so the table matches ABI 1.16, but their feature bits
-     * are not set, so a cartridge that requires them is refused at load.
+     * PRG32_FEATURE_SAVE_MIN_INTERVAL: the save store refuses a cartridge's changed write of a slot less than
+     * 1000 ms after its last one with PRG32_SAVE_ERR_BUSY (Phase F increment 12). It adds no table entry, so
+     * the ABI stays 1.16 with the same hash.
      */
-    static constexpr uint32_t ProvidedFeatures = FeatureAudio | FeatureMultiplayer | FeatureMetrics |
-                                                 FeatureAudioPlus | FeatureTilemap | FeaturePlatformer |
-                                                 FeatureSprites | FeatureSaves | FeatureReadKey;
+    static constexpr uint32_t FeatureSaveMinInterval = 1u << 21;
+    /**
+     * The audio features of ABI 1.10-1.15. The firmware's own engine (FirmwareAudio, built with
+     * PRG32QT_FIRMWARE_AUDIO) implements their calls #151-#178; without it they are not provided.
+     */
+    static constexpr uint32_t FirmwareEngineAudioFeatures =
+        FeatureAudioPcm16 | FeatureAudioBuses | FeatureAudioSchedule | FeatureAudioVoices | FeatureAudioMod |
+        FeatureAudioLongSamples | FeatureAudioModExtended | FeatureAudioMix | FeatureAudioHandles;
+    /**
+     * Features this host implements. prg32_read_mouse() #180 is installed so the table matches ABI 1.16,
+     * but its feature bit is not set: no host mouse is mapped. The audio entries #151-#178 are provided
+     * only with the firmware audio engine; otherwise a cartridge that requires them is refused at load.
+     */
+    static constexpr uint32_t ProvidedFeatures =
+        FeatureAudio | FeatureMultiplayer | FeatureMetrics | FeatureAudioPlus | FeatureTilemap |
+        FeaturePlatformer | FeatureSprites | FeatureSaves | FeatureReadKey | FeatureSaveMinInterval
+#ifdef PRG32QT_FIRMWARE_AUDIO
+        | FirmwareEngineAudioFeatures
+#endif
+        ;
     /** Typed keys that can wait for prg32_read_key(): PRG32_INPUT_KEY_QUEUE in the firmware. */
     static constexpr size_t TypedKeyQueueSize = 32;
+    /** Characters one TYPE request may carry: PRG32_TYPE_MAX_CHARS in the firmware. */
+    static constexpr size_t TypeMaxCharacters = 32;
+    /** PRG32_KEY_* values of the keys that type no printable character. */
+    static constexpr uint16_t KeyBackspace = 8, KeyTab = 9, KeyEnter = 10, KeyEscape = 27, KeyDelete = 127;
+    /**
+     * The firmware's prg32_input_type_char(): the key a typed byte gives, '\n' giving Enter, or 0 when the
+     * byte cannot be typed (anything but printable ASCII, '\n', '\t', backspace, escape, and delete).
+     */
+    static uint16_t typeCharacter(uint8_t character);
     /** True when a v2 cartridge header names this table or one of its compatible prefixes. */
     static constexpr bool abiHashCompatible(uint32_t hash) {
         if (hash == CurrentAbiHash)
@@ -235,6 +278,9 @@ class Runtime {
     size_t typedKeysPending() const {
         return typedKeys_.size();
     }
+    /** Host view of `length` guest bytes at guest address `address`, or nullptr when not all in guest memory.
+     */
+    const uint8_t* guestBytes(uint32_t address, uint32_t length) const;
     /** Select the cartridge-visible performance profile. Accurate ESP32-C6 timing is the default. */
     void setPerformanceMode(PerformanceMode mode) {
         performanceMode_ = mode;

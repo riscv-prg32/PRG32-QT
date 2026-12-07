@@ -142,6 +142,9 @@ xcrun devicectl device process launch --device <device-udid> --terminate-existin
 xcrun devicectl device capture screenshot --device <device-udid> --destination screen.png
 ```
 
+Last verified on a device on 2026-12-06: iPhone 12 Pro Max (iPhone13,4, arm64), PRG32 SDK `development` `41769e3`,
+Qt 6.8.3; see `docs/TESTING.md`.
+
 The default Store uses HTTPS. The existing App Transport Security allowance remains only for user-configured
 development Stores that still use plain HTTP.
 The bundle declares `_prg32._tcp` in `NSBonjourServices` and provides a local-network usage description. iOS
