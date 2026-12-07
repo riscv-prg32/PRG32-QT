@@ -59,6 +59,16 @@ class Runtime {
                                                                      0xe9738f6cu,
                                                                      0x202d7587u};
     static constexpr uint32_t HostBase = 0xf0000000u;
+    /**
+     * Instructions one guest call (init, update or draw) may retire before the runtime reports a hung
+     * cartridge. The ESP32-C6 console and the PRG32 ABI define no such limit, so this is only a hang
+     * detector, not a performance gate. Pompeii 2.2.0 retires up to 9.6 million instructions in one update
+     * plus draw and, on PRG32-iOS, exceeded the former 10 million per call during play. PRG32-iOS uses the
+     * same value.
+     */
+    static constexpr uint64_t CallInstructionBudget = 100'000'000u;
+    /** Budget for the cartridge's init call; the same hang detector as CallInstructionBudget. */
+    static constexpr uint64_t InitInstructionBudget = 100'000'000u;
     /** Entries in the installed ABI table: the count of prg32/abi/prg32_abi.json in firmware ABI 1.16. */
     static constexpr uint32_t AbiFunctionCount = 181u;
     /** Minor version of the installed ABI table. */
@@ -78,6 +88,12 @@ class Runtime {
     /** PRG32_FEATURE_READ_KEY: prg32_read_key(), call #179 (ABI 1.16). */
     static constexpr uint32_t FeatureReadKey = 1u << 19;
     /**
+     * PRG32_FEATURE_SAVE_MIN_INTERVAL: the save store refuses a cartridge's changed write of a slot less than
+     * 1000 ms after its last one with PRG32_SAVE_ERR_BUSY (Phase F increment 12). It adds no table entry, so
+     * the ABI stays 1.16 with the same hash.
+     */
+    static constexpr uint32_t FeatureSaveMinInterval = 1u << 21;
+    /**
      * The audio features of ABI 1.10-1.15. The firmware's own engine (FirmwareAudio, built with
      * PRG32QT_FIRMWARE_AUDIO) implements their calls #151-#178; without it they are not provided.
      */
@@ -89,11 +105,11 @@ class Runtime {
      * but its feature bit is not set: no host mouse is mapped. The audio entries #151-#178 are provided
      * only with the firmware audio engine; otherwise a cartridge that requires them is refused at load.
      */
-    static constexpr uint32_t ProvidedFeatures = FeatureAudio | FeatureMultiplayer | FeatureMetrics |
-                                                 FeatureAudioPlus | FeatureTilemap | FeaturePlatformer |
-                                                 FeatureSprites | FeatureSaves | FeatureReadKey
+    static constexpr uint32_t ProvidedFeatures =
+        FeatureAudio | FeatureMultiplayer | FeatureMetrics | FeatureAudioPlus | FeatureTilemap |
+        FeaturePlatformer | FeatureSprites | FeatureSaves | FeatureReadKey | FeatureSaveMinInterval
 #ifdef PRG32QT_FIRMWARE_AUDIO
-                                                 | FirmwareEngineAudioFeatures
+        | FirmwareEngineAudioFeatures
 #endif
         ;
     /** Typed keys that can wait for prg32_read_key(): PRG32_INPUT_KEY_QUEUE in the firmware. */

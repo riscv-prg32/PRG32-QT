@@ -357,7 +357,8 @@ void Runtime::writeAbiTable() {
         wr32(mem_, o + 20 + i * 4, HostBase + i * 4);
 }
 bool Runtime::init(std::string& e) {
-    return loaded_ && cpu_.call(base_ + cart_.header().initOffset, guestPtr(abiOffset_), 20'000'000, e);
+    return loaded_ &&
+           cpu_.call(base_ + cart_.header().initOffset, guestPtr(abiOffset_), InitInstructionBudget, e);
 }
 bool Runtime::frame(uint32_t in, std::string& e) {
     if (!loaded_)
@@ -380,9 +381,9 @@ bool Runtime::frame(uint32_t in, std::string& e) {
     if (lastAudioUs_)
         advanceAudio(double(n - lastAudioUs_) / 1000.0);
     lastAudioUs_ = n;
-    if (!cpu_.call(base_ + cart_.header().updateOffset, guestPtr(abiOffset_), 10'000'000, e))
+    if (!cpu_.call(base_ + cart_.header().updateOffset, guestPtr(abiOffset_), CallInstructionBudget, e))
         return false;
-    if (!cpu_.call(base_ + cart_.header().drawOffset, guestPtr(abiOffset_), 10'000'000, e))
+    if (!cpu_.call(base_ + cart_.header().drawOffset, guestPtr(abiOffset_), CallInstructionBudget, e))
         return false;
     if (performanceMode_ == PerformanceMode::Esp32C6Accurate) {
         if (cpu_.virtualCycles() > nextFrameCycles_)

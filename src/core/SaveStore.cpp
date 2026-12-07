@@ -1,7 +1,8 @@
-// Save ABI 1.9 store and `.prg32sav` container handling; see SaveStore.h and PRG32
-// docs/software/save_abi.md for the format and rules ported here.
+// Save ABI 1.9 store (with Phase F increments 11 and 12) and `.prg32sav` container handling; see SaveStore.h
+// and PRG32 docs/software/save_abi.md for the format and rules ported here.
 #include "SaveStore.h"
 #include "Cartridge.h"
+#include <chrono>
 #include <cstring>
 
 namespace prg32 {
@@ -54,6 +55,16 @@ std::string containerAppId(std::span<const uint8_t> container) {
     return std::string(field, length);
 }
 } // namespace
+
+SaveStore::SaveStore() {
+    // The firmware takes prg32_port_time_us() / 1000 since boot; here the time since the store was made.
+    const auto start = std::chrono::steady_clock::now();
+    clock_ = [start] {
+        const auto elapsed = std::chrono::steady_clock::now() - start;
+        // Truncated to 32 bits as the firmware's now_ms(); the interval test subtracts modulo 2^32.
+        return uint32_t(std::chrono::duration_cast<std::chrono::milliseconds>(elapsed).count());
+    };
+}
 
 bool SaveStore::validAppId(const std::string& app) {
     if (app.empty() || app.size() >= AppIdSize)
@@ -175,11 +186,29 @@ int SaveStore::store(const std::string& app,
     if (old == saves_.end() && saves_.size() >= MaxSaves)
         return SaveErrorFull;
     std::vector<uint8_t> container = pack(app, slot, schema, nextSequence_, timestamp, payload);
-    if (persist_ && !persist_(app, slot, &container))
+    if (persist_ && !persist_(app, slot, &container)) {
+        ++stats_.failures;
         return SaveErrorIo;
+    }
     saves_[key] = std::move(container);
     ++nextSequence_;
+    ++stats_.appends;
     return 0;
+}
+
+bool SaveStore::sameAsStored(const Key& key,
+                             uint32_t schema,
+                             uint32_t timestamp,
+                             std::span<const uint8_t> payload) const {
+    // same_as_stored() in prg32_save.c: length, schema and timestamp first, then every payload byte.
+    const auto found = saves_.find(key);
+    if (found == saves_.end())
+        return false;
+    const std::vector<uint8_t>& stored = found->second;
+    if (read32(stored, LengthOffset) != payload.size() || read32(stored, SchemaOffset) != schema ||
+        read32(stored, TimestampOffset) != timestamp)
+        return false;
+    return payload.empty() || std::memcmp(stored.data() + HeaderSize, payload.data(), payload.size()) == 0;
 }
 
 int SaveStore::write(const std::string& app,
@@ -190,8 +219,26 @@ int SaveStore::write(const std::string& app,
         return SaveErrorInvalid;
     if (!validAppId(app))
         return SaveErrorUnavailable;
-    // PRG32-Qt keeps no wall-clock time in saves, as the firmware: timestamp 0.
-    return store(app, slot, schema, 0u, payload);
+    const Key key{app, slot};
+    // cartridge_write_locked(): PRG32-Qt keeps no wall-clock time in saves, as the firmware: timestamp 0.
+    constexpr uint32_t NoTimestamp = 0u;
+    // An equal save is already committed, so it is compared before the time and never refused.
+    if (sameAsStored(key, schema, NoTimestamp, payload)) {
+        ++stats_.skipped;
+        return 0;
+    }
+    const uint32_t now = clock_();
+    const auto last = lastWriteMs_.find(key);
+    // Unsigned subtraction gives the elapsed time across the clock's 32-bit wrap too.
+    if (last != lastWriteMs_.end() && now - last->second < MinIntervalMs) {
+        ++stats_.busy;
+        return SaveErrorBusy;
+    }
+    const int result = store(app, slot, schema, NoTimestamp, payload);
+    // Only a committed write starts the slot's time; a refused or failed one leaves it as it was.
+    if (result == 0)
+        lastWriteMs_[key] = now;
+    return result;
 }
 
 int SaveStore::remove(const std::string& app, uint32_t slot) {
@@ -200,10 +247,14 @@ int SaveStore::remove(const std::string& app, uint32_t slot) {
     const auto found = saves_.find(Key{app, slot});
     if (found == saves_.end())
         return 0;
-    if (persist_ && !persist_(app, slot, nullptr))
+    if (persist_ && !persist_(app, slot, nullptr)) {
+        ++stats_.failures;
         return SaveErrorIo;
+    }
+    // The slot's last write time stays in lastWriteMs_: a delete is not limited and does not reset it.
     saves_.erase(found);
     ++nextSequence_;
+    ++stats_.appends;
     return 1;
 }
 
@@ -245,12 +296,16 @@ int SaveStore::import(std::span<const uint8_t> container, SaveEntry& stored, con
         return SaveErrorInvalid;
     const std::string app = containerAppId(container);
     const uint32_t slot = read32(container, SlotOffset);
+    const uint32_t schema = read32(container, SchemaOffset);
+    const uint32_t timestamp = read32(container, TimestampOffset);
+    // store_locked(): an import equal to the stored save keeps it and its sequence.
+    if (sameAsStored(Key{app, slot}, schema, timestamp, container.subspan(HeaderSize))) {
+        ++stats_.skipped;
+        stored = *entry(app, slot);
+        return 0;
+    }
     // The stored save keeps the container's schema and timestamp; the store gives it its own sequence.
-    const int result = store(app,
-                             slot,
-                             read32(container, SchemaOffset),
-                             read32(container, TimestampOffset),
-                             container.subspan(HeaderSize));
+    const int result = store(app, slot, schema, timestamp, container.subspan(HeaderSize));
     if (result == 0)
         stored = *entry(app, slot);
     return result;

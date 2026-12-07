@@ -113,10 +113,29 @@ bool commandIsKnown(const QString& command) {
     return command == QLatin1String("store") || command == QLatin1String("run") ||
            command == QLatin1String("debug") || command == QLatin1String("performance");
 }
-/** The runtime contract as a protocol host needs it: uploads here have the firmware's slot size. */
-QJsonObject helloRuntime(QJsonObject runtime) {
+/**
+ * The runtime contract as a protocol host needs it: uploads here have the firmware's slot size. Like the
+ * firmware since Phase F increment 14 it adds `uptime_ms` (here: since the listener started) and
+ * `reset_reason`, which a desktop host cannot know, so it is always `UNKNOWN`.
+ */
+QJsonObject helloRuntime(QJsonObject runtime, qint64 uptimeMs) {
     runtime["cart_max_size"] = MaximumCartridgeBytes;
+    runtime["uptime_ms"] = double(uptimeMs);
+    runtime["reset_reason"] = QStringLiteral("UNKNOWN");
     return runtime;
+}
+/**
+ * SAVE_LIST `store` (the firmware's prg32_save_host_stats()): the counters that apply to a host store.
+ * The flash bank fields (bank, generation, bank_size, bank_end, mounts, formats and the timings) are left
+ * out because the host keeps one file per save; `compactions` is always 0 and `dirty` always false.
+ */
+QJsonObject saveStoreJson(const prg32::SaveStats& stats) {
+    return {{"dirty", false},
+            {"appends", double(stats.appends)},
+            {"compactions", 0},
+            {"failures", double(stats.failures)},
+            {"skipped", double(stats.skipped)},
+            {"busy", double(stats.busy)}};
 }
 /** json_u32() in prg32_usb_protocol.c: a number from 0 to 4294967295. */
 bool jsonU32(const QJsonObject& object, const char* name, quint32& value) {
@@ -164,6 +183,7 @@ QJsonObject saveEntryJson(const prg32::SaveEntry& entry) {
 
 IoProtocolServer::IoProtocolServer(AppController* controller, QObject* parent)
     : QObject(parent), controller_(controller) {
+    started_.start();
     connect(&server_, &QTcpServer::newConnection, this, [this] {
         while (auto* socket = server_.nextPendingConnection()) {
             auto* buffer = new QByteArray;
@@ -249,7 +269,7 @@ void IoProtocolServer::handle(
                       {"slots", AppController::CartridgeSlotCount},
                       {"max_chunk", MaximumChunk},
                       {"max_payload", MaximumPayload},
-                      {"runtime", helloRuntime(controller_->runtimeJson())}}));
+                      {"runtime", helloRuntime(controller_->runtimeJson(), started_.elapsed())}}));
         return;
     }
     if (type == UploadBegin) {
@@ -516,6 +536,9 @@ void IoProtocolServer::handleSaveList(QTcpSocket* socket, quint32 requestId, con
                       {"slots", double(prg32::SaveStore::SlotCount)},
                       {"max_size", double(prg32::SaveStore::MaxSize)},
                       {"app_quota", double(prg32::SaveStore::AppQuota)}};
+    // As on the firmware, only the first page carries the store counters.
+    if (start == 0)
+        reply["store"] = saveStoreJson(saves.stats());
     QJsonArray list;
     for (quint32 index = start; index < quint32(entries.size()); ++index) {
         const prg32::SaveEntry& entry = entries[index];

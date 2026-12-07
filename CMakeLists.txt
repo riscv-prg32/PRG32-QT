@@ -88,7 +88,7 @@ if(PRG32QT_BUILD_APP)
   endif()
   set(PRG32QT_APP_SOURCES
       src/qt/main.cpp src/qt/AppController.cpp src/qt/StoreClient.cpp src/qt/FrameItem.cpp src/qt/WebApiServer.cpp
-      src/qt/IoProtocolServer.cpp src/qt/IoProtocolServer.h
+      src/qt/IoProtocolServer.cpp src/qt/IoProtocolServer.h src/qt/SaveFiles.cpp src/qt/SaveFiles.h
       src/qt/QtAudioEngine.cpp src/qt/QtMultiplayerService.cpp src/qt/QtMultiplayerService.h
       src/qt/RasterImageItem.cpp src/qt/RasterImageItem.h src/qt/GamepadBackend.h
       src/qt/MobileSafeArea.h src/qt/MdnsAdvertiser.h)
@@ -137,6 +137,11 @@ if(PRG32QT_BUILD_APP)
     set_tests_properties(prg32qt_multiplayer PROPERTIES SKIP_RETURN_CODE 77)
     # Server address normalization and LAN discovery parsing, as the firmware's multiplayer wire test.
     add_test(NAME prg32qt_multiplayer_wire COMMAND prg32qt_multiplayer_check --wire)
+    # The per-user save directory: atomic replacement, loading at start, damaged files skipped.
+    qt_add_executable(prg32qt_save_files_check tests/save_files_check.cpp src/qt/SaveFiles.cpp src/qt/SaveFiles.h)
+    target_include_directories(prg32qt_save_files_check PRIVATE src/core src/qt)
+    target_link_libraries(prg32qt_save_files_check PRIVATE prg32qt_core Qt6::Core)
+    add_test(NAME prg32qt_save_files COMMAND prg32qt_save_files_check)
   endif()
 
   qt_add_executable(PRG32_QT ${PRG32QT_APP_SOURCES})

@@ -4,6 +4,24 @@ All notable changes to PRG32-QT will be documented here. The project follows Sem
 
 ## [Unreleased]
 
+- The per-call instruction budget is now 100 million for `init`, `update` and `draw` (was 20 million for `init`
+  and 10 million for `update` and `draw`), named `Runtime::InitInstructionBudget` and
+  `Runtime::CallInstructionBudget`. Pompeii 2.2.0 retires up to 9.6 million instructions in one update plus draw
+  and exceeded the 10 million limit in play on PRG32-iOS, which shared it. The console and the ABI define no such
+  limit, so the budget only detects a hung cartridge. The debugger's resume budget is unchanged.
+- Saves follow PRG32 Phase F increments 11 and 12 (firmware `development` `2c75b69`): a write or import equal to the
+  stored save stores nothing and keeps its sequence; a cartridge's changed write of a slot less than 1000 ms after
+  that slot's last write returns the new error `PRG32_SAVE_ERR_BUSY` (-8) and stores nothing. The feature bit
+  `PRG32_FEATURE_SAVE_MIN_INTERVAL` (`1 << 21`) is provided; ABI 1.16 and its hash are unchanged, so
+  `cart_abi_features` becomes `0x2fffdd` with the firmware audio engine.
+- Device protocol: the first SAVE_LIST page has `store` (`appends`, `failures`, `skipped`, `busy`, and `compactions`
+  0 and `dirty` false; no flash bank fields on a host), and HELLO `runtime` has `uptime_ms` and `reset_reason`
+  (`UNKNOWN`).
+- The save files moved from `AppController` into `SaveFiles` (`src/qt/SaveFiles.*`), with its own test
+  (`prg32qt_save_files`); `prg32qt-headless --save-dir` now replaces a file through a temporary file and a rename.
+- `save-matrix` from PRG32 passes every directed transfer between PRG32-Qt and the QEMU ESP32-C3 machine
+  ([evidence](docs/evidence/phase-f-saves-2026-12-07/checks.md)).
+
 - PRG32 ABI 1.16 (hash `0x61cd4735`, 181 entries; Phase E input trace). The loader accepts every hash of the
   firmware's `prg32_abi_hash.h`, from ABI 1.5 to 1.15. Two features are new: **saves** (ABI 1.9, calls #144 to #150,
   `1 << 9`) and **read_key** (ABI 1.16, `prg32_read_key()` #179, `1 << 19`). `prg32_read_mouse()` (#180) is installed with a neutral

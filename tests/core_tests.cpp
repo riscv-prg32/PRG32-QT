@@ -500,6 +500,10 @@ static void testFirmwareAudioExtendedCalls() {
 static void testAbi116Table() {
     static_assert(Runtime::CurrentAbiHash == 0x61cd4735u);
     static_assert((Runtime::ProvidedFeatures & Runtime::FeatureSaves) == (1u << 9));
+    // PRG32_FEATURE_SAVE_MIN_INTERVAL: provided without changing the ABI 1.16 table or its hash.
+    static_assert((Runtime::ProvidedFeatures & Runtime::FeatureSaveMinInterval) == (1u << 21));
+    static_assert(Runtime::CurrentAbiHash == 0x61cd4735u);
+    static_assert(SaveErrorBusy == -8);
     static_assert((Runtime::ProvidedFeatures & Runtime::FeatureReadKey) == (1u << 19));
     // read_mouse (bit 20) is not provided. audio_pcm16 (bit 10) to audio_handles (bit 18) are provided
     // exactly when the firmware audio engine performs ABI #151-#178.
@@ -625,13 +629,21 @@ static void testSaveStore() {
     for (uint32_t slot = 0; slot < 3; ++slot)
         assert(quota.write(app, slot, 0, big) == 0);
     assert(quota.write(app, 3, 0, big) == SaveErrorQuota);
-    assert(quota.write(app, 0, 0, big) == 0); // replacing a save counts its old size out
+    // Each changed write of slot 0 below is 1000 ms after the last, so the minimum interval never refuses it.
+    uint32_t quotaClockMs = 0;
+    quota.setClock([&quotaClockMs] { return quotaClockMs; });
+    quotaClockMs += SaveStore::MinIntervalMs;
+    std::vector<uint8_t> bigChanged = big;
+    bigChanged.back() ^= 1u;
+    assert(quota.write(app, 0, 0, bigChanged) == 0); // replacing a save counts its old size out
+    quotaClockMs += SaveStore::MinIntervalMs;
     assert(quota.write(app, 9, 0, payload) == SaveErrorInvalid);
     assert(quota.remove(app, 1) == 1 && quota.remove(app, 1) == 0);
     // A refused persistence keeps the previous save.
     quota.setPersist([](const std::string&, uint32_t, const std::vector<uint8_t>*) { return false; });
     assert(quota.write(app, 0, 1, payload) == SaveErrorIo);
     assert(quota.entry(app, 0)->size == SaveStore::MaxSize);
+    assert(quota.stats().failures == 1);
     // The META scanner takes the top-level "id" only, as meta_json_id() does.
     const auto id = [](const char* text) {
         return SaveStore::metaJsonId(
@@ -642,6 +654,175 @@ static void testSaveStore() {
     assert(!id(R"({"authors":{"id":"no"}})"));
     assert(!id(R"({"id":"a\"b"})"));
     assert(!id(R"({"id":7})"));
+}
+/** A payload whose every byte depends on a pattern number, as the golden save harness's patterns. */
+static std::vector<uint8_t> savePattern(uint32_t pattern, size_t size = 64) {
+    std::vector<uint8_t> bytes(size);
+    for (size_t index = 0; index < size; ++index)
+        bytes[index] = uint8_t(pattern * 31u + index);
+    return bytes;
+}
+/** The counters the golden traces print after each step. */
+static bool saveCounters(const SaveStore& store, uint32_t appends, uint32_t skipped, uint32_t busy) {
+    return store.stats().appends == appends && store.stats().skipped == skipped && store.stats().busy == busy;
+}
+/** A container made by another console, as a host import brings it. */
+static std::vector<uint8_t> importedContainer(const std::string& app,
+                                              uint32_t slot,
+                                              uint32_t schema,
+                                              uint32_t timestamp,
+                                              const std::vector<uint8_t>& payload) {
+    SaveStore maker;
+    // Write, then patch the timestamp (offset 36) and recompute the CRC (offset 16, over bytes 20 on).
+    assert(maker.write(app, slot, schema, payload) == 0);
+    std::vector<uint8_t> container = *maker.container(app, slot);
+    put32(container, 36, timestamp);
+    put32(container, 16, crc32(std::span<const uint8_t>(container.data() + 20, container.size() - 20)));
+    assert(!SaveStore::checkHeader(container));
+    return container;
+}
+// PRG32 tests/golden/expected/save_skip.txt (Phase F increment 11): writes and imports equal to the
+// stored save store nothing, keep the sequence and count in `skipped`.
+static void testSaveSkipTrace() {
+    SaveStore store;
+    uint32_t clockMs = 0;
+    store.setClock([&clockMs] { return clockMs; });
+    // Every changed write below is a second after the last one, so the interval rule stays out of the way.
+    const auto later = [&clockMs] { clockMs += SaveStore::MinIntervalMs; };
+    const std::string app = "name:skip";
+    const std::vector<uint8_t> original = savePattern(5, 1000);
+    assert(store.write(app, 0, 5, original) == 0 && saveCounters(store, 1, 0, 0));
+    assert(store.write(app, 0, 5, original) == 0 && saveCounters(store, 1, 1, 0));
+    assert(store.write(app, 0, 5, original) == 0 && saveCounters(store, 1, 2, 0));
+    assert(store.entry(app, 0)->sequence == 1);
+    // Any difference writes: the last byte, the original again, the schema, the length, the slot.
+    std::vector<uint8_t> changed = original;
+    changed.back() ^= 0xffu;
+    later();
+    assert(store.write(app, 0, 5, changed) == 0 && saveCounters(store, 2, 2, 0));
+    later();
+    assert(store.write(app, 0, 5, original) == 0 && saveCounters(store, 3, 2, 0));
+    later();
+    assert(store.write(app, 0, 6, original) == 0 && saveCounters(store, 4, 2, 0));
+    const std::vector<uint8_t> shorter(original.begin(), original.end() - 1);
+    later();
+    assert(store.write(app, 0, 6, shorter) == 0 && saveCounters(store, 5, 2, 0));
+    assert(store.write(app, 1, 6, shorter) == 0 && saveCounters(store, 6, 2, 0));
+    assert(store.write(app, 1, 6, shorter) == 0 && saveCounters(store, 6, 3, 0));
+    // An empty save, then a delete: a deleted slot is never equal.
+    assert(store.write(app, 2, 1, {}) == 0 && saveCounters(store, 7, 3, 0));
+    assert(store.write(app, 2, 1, {}) == 0 && saveCounters(store, 7, 4, 0));
+    later();
+    assert(store.write(app, 2, 2, {}) == 0 && saveCounters(store, 8, 4, 0));
+    assert(store.remove(app, 2) == 1 && saveCounters(store, 9, 4, 0));
+    later();
+    assert(store.write(app, 2, 2, {}) == 0 && saveCounters(store, 10, 4, 0));
+    // The largest save, and one bit changed in its middle.
+    std::vector<uint8_t> largest = savePattern(9, SaveStore::MaxSize);
+    assert(store.write(app, 3, 1, largest) == 0 && saveCounters(store, 11, 4, 0));
+    assert(store.write(app, 3, 1, largest) == 0 && saveCounters(store, 11, 5, 0));
+    largest[SaveStore::MaxSize / 2] ^= 1u;
+    later();
+    assert(store.write(app, 3, 1, largest) == 0 && saveCounters(store, 12, 5, 0));
+    // Other applications are told apart.
+    assert(store.write("name:other", 0, 5, original) == 0 && saveCounters(store, 13, 5, 0));
+    assert(store.write("name:other", 0, 5, original) == 0 && saveCounters(store, 13, 6, 0));
+    // Imports compare the timestamp too; an equal import keeps the stored sequence.
+    const std::vector<uint8_t> imported = savePattern(4, 100);
+    SaveEntry stored;
+    const char* reason = nullptr;
+    assert(store.import(importedContainer(app, 4, 1, 1234, imported), stored, reason) == 0);
+    assert(saveCounters(store, 14, 6, 0));
+    const uint32_t importedSequence = stored.sequence;
+    assert(store.import(importedContainer(app, 4, 1, 1234, imported), stored, reason) == 0);
+    assert(saveCounters(store, 14, 7, 0) && stored.sequence == importedSequence);
+    assert(store.import(importedContainer(app, 4, 1, 1235, imported), stored, reason) == 0);
+    assert(saveCounters(store, 15, 7, 0) && stored.timestamp == 1235);
+    // A cartridge write of that payload has timestamp 0, so it differs.
+    assert(store.write(app, 4, 1, imported) == 0 && saveCounters(store, 16, 7, 0));
+    // 200 equal writes of 16 KiB store nothing.
+    const std::vector<uint8_t> repeated = savePattern(11, SaveStore::MaxSize);
+    for (int write = 0; write < 200; ++write)
+        assert(store.write("name:repeat", 5, 1, repeated) == 0);
+    assert(saveCounters(store, 17, 206, 0));
+    // After a restart (the containers restored into a new store) the stored save is still compared.
+    SaveStore restarted;
+    for (const SaveEntry& entry : store.list())
+        assert(!restarted.restore(*store.container(entry.app, entry.slot)));
+    assert(restarted.write("name:repeat", 5, 1, repeated) == 0 && saveCounters(restarted, 0, 1, 0));
+}
+// PRG32 tests/golden/expected/save_interval.txt (Phase F increment 12): PRG32_SAVE_ERR_BUSY and `busy`.
+static void testSaveIntervalTrace() {
+    SaveStore store;
+    uint32_t clockMs = 10000;
+    store.setClock([&clockMs] { return clockMs; });
+    const std::string app = "name:interval";
+    // A changed write within the limit is refused, the old save kept.
+    assert(store.write(app, 0, 1, savePattern(1)) == 0 && saveCounters(store, 1, 0, 0));
+    clockMs = 10016;
+    assert(store.write(app, 0, 1, savePattern(2)) == SaveErrorBusy && saveCounters(store, 1, 0, 1));
+    const std::vector<uint8_t>* kept = store.container(app, 0);
+    assert(std::equal(kept->begin() + SaveStore::HeaderSize, kept->end(), savePattern(1).begin()));
+    clockMs = 10999;
+    assert(store.write(app, 0, 1, savePattern(2)) == SaveErrorBusy && saveCounters(store, 1, 0, 2));
+    clockMs = 11000;
+    assert(store.write(app, 0, 1, savePattern(2)) == 0 && saveCounters(store, 2, 0, 2));
+    // A write equal to the stored save is never refused; a refused write does not restart the time.
+    clockMs = 11001;
+    assert(store.write(app, 0, 1, savePattern(2)) == 0 && saveCounters(store, 2, 1, 2));
+    clockMs = 11500;
+    assert(store.write(app, 0, 1, savePattern(3)) == SaveErrorBusy && saveCounters(store, 2, 1, 3));
+    clockMs = 12000;
+    assert(store.write(app, 0, 1, savePattern(3)) == 0 && saveCounters(store, 3, 1, 3));
+    // Slots and applications have their own time.
+    clockMs = 12001;
+    assert(store.write(app, 1, 1, savePattern(4)) == 0 && saveCounters(store, 4, 1, 3));
+    assert(store.write(app, 2, 1, savePattern(5)) == 0 && saveCounters(store, 5, 1, 3));
+    assert(store.write("name:other", 0, 1, savePattern(6)) == 0 && saveCounters(store, 6, 1, 3));
+    assert(store.write(app, 1, 1, savePattern(7)) == SaveErrorBusy && saveCounters(store, 6, 1, 4));
+    // A delete is not limited, and keeps the slot's time.
+    clockMs = 12100;
+    assert(store.remove(app, 1) == 1 && saveCounters(store, 7, 1, 4));
+    assert(store.write(app, 1, 1, savePattern(7)) == SaveErrorBusy && saveCounters(store, 7, 1, 5));
+    clockMs = 13001;
+    assert(store.write(app, 1, 1, savePattern(7)) == 0 && saveCounters(store, 8, 1, 5));
+    // Host imports are not limited and do not start the time.
+    clockMs = 13002;
+    SaveEntry stored;
+    const char* reason = nullptr;
+    for (uint32_t pattern = 20; pattern < 23; ++pattern)
+        assert(store.import(importedContainer(app, 3, 1, 0, savePattern(pattern)), stored, reason) == 0);
+    assert(saveCounters(store, 11, 1, 5));
+    assert(store.write(app, 3, 1, savePattern(30)) == 0 && saveCounters(store, 12, 1, 5));
+    assert(store.write(app, 3, 1, savePattern(31)) == SaveErrorBusy && saveCounters(store, 12, 1, 6));
+    // Twenty 16 KiB writes a second apart are all taken; the next at once is refused.
+    for (uint32_t write = 0; write < 20; ++write) {
+        clockMs = 20000 + write * SaveStore::MinIntervalMs;
+        assert(store.write(app, 4, 1, savePattern(40 + write, SaveStore::MaxSize)) == 0);
+    }
+    assert(saveCounters(store, 32, 1, 6));
+    assert(store.write(app, 4, 1, savePattern(99, SaveStore::MaxSize)) == SaveErrorBusy);
+    assert(saveCounters(store, 32, 1, 7));
+    // The time is lost at a restart: the first write after it is taken.
+    SaveStore restarted;
+    restarted.setClock([&clockMs] { return clockMs; });
+    for (const SaveEntry& entry : store.list())
+        assert(!restarted.restore(*store.container(entry.app, entry.slot)));
+    clockMs += 1;
+    assert(restarted.write(app, 4, 1, savePattern(99, SaveStore::MaxSize)) == 0 &&
+           saveCounters(restarted, 1, 0, 0));
+    clockMs += 1;
+    assert(restarted.write(app, 4, 1, savePattern(100, SaveStore::MaxSize)) == SaveErrorBusy);
+    assert(saveCounters(restarted, 1, 0, 1));
+    // The clock's 32-bit millisecond wrap.
+    SaveStore wrapping;
+    wrapping.setClock([&clockMs] { return clockMs; });
+    clockMs = 4294966796u;
+    assert(wrapping.write(app, 0, 1, savePattern(1)) == 0);
+    clockMs = 4294966796u + 999u; // 4294967795
+    assert(wrapping.write(app, 0, 1, savePattern(2)) == SaveErrorBusy);
+    clockMs = 4294966796u + SaveStore::MinIntervalMs; // wraps to 4294967796 mod 2^32 = 500
+    assert(wrapping.write(app, 0, 1, savePattern(2)) == 0 && saveCounters(wrapping, 2, 0, 1));
 }
 // The save calls #144-#150 name the application from the cartridge header and use the store.
 static void testSaveCalls() {
@@ -710,11 +891,44 @@ static void testSaveCalls() {
     assert(guestWord(runtime, Results + 36) == uint32_t(SaveErrorInvalid));
     assert(!store.entry("name:abi-test", 1));
 }
+/**
+ * A guest call longer than the former 10 million instructions (heavy Pompeii frames come close) completes
+ * under Runtime::CallInstructionBudget, while a call that never returns still stops with "instruction budget
+ * exhausted".
+ */
+static void testCallInstructionBudget() {
+    // Loop counter in t0 (x5); 0x600 << 12 = 6,291,456 iterations of two instructions each.
+    const uint32_t loopUpperImmediate = 0x600u;
+    const uint32_t luiT0 = (loopUpperImmediate << 12) | (5u << 7) | 0x37u;
+    // addi t0, t0, -1: I-type, imm[11:0] = 0xfff.
+    const uint32_t decrementT0 = (0xfffu << 20) | (5u << 15) | (5u << 7) | 0x13u;
+    // bne t0, x0, -4: B-type with imm[12|10:5] = 0x7f and imm[4:1|11] = 0x1d.
+    const uint32_t branchBack = (0x7fu << 25) | (5u << 15) | (1u << 12) | (0x1du << 7) | 0x63u;
+    // jalr x0, 0(ra): return to the host.
+    const uint32_t returnToHost = (1u << 15) | 0x67u;
+    // jal x0, -4 (J-type, imm[20|10:1|11|19:12] = 0xffdff): jump back to the branch forever.
+    const uint32_t jumpBackForever = (0xffdffu << 12) | 0x6fu;
+    std::vector<uint8_t> memory(64);
+    const uint32_t program[] = {luiT0, decrementT0, branchBack, returnToHost};
+    memcpy(memory.data(), program, sizeof program);
+    std::string error;
+    Rv32Cpu cpu;
+    cpu.reset(0x1000, &memory);
+    assert(cpu.call(0x1000, 0, Runtime::CallInstructionBudget, error));
+    assert(cpu.retiredInstructions() > 10'000'000u);
+    memcpy(memory.data() + 12, &jumpBackForever, 4);
+    cpu.reset(0x1000, &memory);
+    const uint64_t smallBudget = 1000u;
+    assert(!cpu.call(0x1000, 0, smallBudget, error));
+    assert(error == "instruction budget exhausted");
+}
+
 int main() {
 #ifdef PRG32QT_FIRMWARE_AUDIO
     testFirmwareAudioTrustBoundary();
     testFirmwareAudioExtendedCalls();
 #endif
+    testCallInstructionBudget();
     testAbi18Calls();
     testAnalogStick();
     testAbiHashZeroRefused();
@@ -728,6 +942,8 @@ int main() {
     assert(Runtime::typeCharacter('\r') == 0);
     assert(Runtime::typeCharacter(0xc3) == 0);
     testSaveStore();
+    testSaveSkipTrace();
+    testSaveIntervalTrace();
     testSaveCalls();
     VirtualClock virtualClock;
     virtualClock.addCycles(160'000'000);
