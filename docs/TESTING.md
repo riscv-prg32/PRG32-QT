@@ -2,6 +2,25 @@
 
 PRG32-QT uses layered validation.
 
+## ABI 1.17, `prg32_debug()` (2026-12-07)
+
+The runtime installs the ABI 1.17 table of PRG32 `development` `398299d` (182 entries, hash `0xfe1f7da3`, ABI 1.16
+compatible) and formats `prg32_debug()` (#181) in `DebugFormat`. Apple M4 Max, macOS 26. Details and records:
+[evidence/abi-1.17-debug-2026-12-07](evidence/abi-1.17-debug-2026-12-07/checks.md).
+
+- `testAbi117Table` and `testDebugFormat` in `prg32qt_core`; the new CTest `prg32qt_debug_probe` runs PRG32's own
+  probe cartridge (`tests/fixtures/DebugProbe.prg32`, built with the SDK at `398299d`) and requires the lines the
+  firmware printed on QEMU, including the 255-byte cut.
+- macOS app with Homebrew Qt 6: CTest 9 of 9 run, 8 passed, multiplayer skipped (no server named). The app printed
+  the probe's lines to Qt's message log and reported minor 17 and hash `0xfe1f7da3` in `/api/runtime`.
+- Linux core (Ubuntu 24.04 arm64 container, GCC 13.3, `-Wall -Wextra`): CTest 5 of 5. iOS arm64 Release, unsigned:
+  `BUILD SUCCEEDED`, not installed on a device.
+- `clang-format` 18.1.3 and 23.1.7 dry runs and `scripts/check-docs.py` pass.
+- Whole Store, 900 frames, media verification and input sweep: Accurate and Unlimited both
+  `catalog=39 passed=37 skipped_nonportable=2 failed=0`; the Accurate counts of every cartridge also in the previous
+  run are unchanged. No listening check.
+- Not built here: Windows, Linux Qt app, Raspberry Pi OS, Android, Android TV and Apple TV (no kits); CI builds them.
+
 ## Per-call instruction budget raised to 100 million (2026-12-07)
 
 `Runtime::InitInstructionBudget` and `Runtime::CallInstructionBudget` replace the literal 20 and 10 million budgets

@@ -6,19 +6,19 @@ PRG32-QT targets portable ABI-table PRG32 cartridges and follows the public PRG3
 
 - PRG2 package ABI major 1.
 - RISC-V RV32IMAC guest code, including RV32A word atomics and compressed instructions.
-- PRG32 ABI 1.16, current hash `0x61cd4735`.
+- PRG32 ABI 1.17, current hash `0xfe1f7da3`.
 - Compatible hashes, in the firmware's `prg32_abi_hash.h` order: `0x006427c2`, `0x6be6e8d0`, `0x260f6136`,
   `0xb3845925`, `0x71b93e23` (ABI 1.8), `0x37657de4` (1.9), `0x0c8e97ea` (1.10), `0xa54883e7` (1.11), `0x544d8242`
-  (1.12), `0x22f1daae` (1.13), `0xe9738f6c` (1.14), and `0x202d7587` (1.15).
-- 181-entry ABI table. Calls #140 to #143 read the left stick of a macOS game controller (GameController or USB
+  (1.12), `0x22f1daae` (1.13), `0xe9738f6c` (1.14), `0x202d7587` (1.15), and `0x61cd4735` (1.16).
+- 182-entry ABI table. Calls #140 to #143 read the left stick of a macOS game controller (GameController or USB
   HID) with the firmware's deadzone of 12; a resting stick, or no stick, derives the axes from the directions, as
   on a board without one. The other platform backends report no stick. Buttons C, D, L, and R are bits 7 to 10.
 - Provided features exactly matching the implemented public PRG32 ABI: audio, multiplayer, metrics,
   audio-plus, tilemap, platformer, sprites, saves (`1 << 9`), read_key (`1 << 19`), and save_min_interval
   (`1 << 21`, no new table entry). With the firmware audio
   engine (`PRG32QT_FIRMWARE_AUDIO`, the default) also audio_pcm16 to audio_handles (`1 << 10` to `1 << 18`): calls
-  #151 to #178 run on the engine of PRG32 SDK `development` `41769e3`. read_mouse (#180) is installed so the
-  table has the ABI 1.16 layout, but its feature bit is not set: a cartridge that requires it is refused at load,
+  #151 to #178 run on the engine of PRG32 SDK `development` at `PRG32_SDK_REVISION` (`398299d`). read_mouse (#180) is installed so the
+  table has the ABI 1.17 layout, but its feature bit is not set: a cartridge that requires it is refused at load,
   and a call returns a zeroed record and 0 (no mouse). Without the firmware audio engine, #151 to #178 are
   installed the same way: 0 for counts and the clock, `0xffffffff` from `prg32_audio_mod_position()`, and `-1`
   from the calls that report a refusal.
@@ -29,6 +29,14 @@ PRG32-QT targets portable ABI-table PRG32 cartridges and follows the public PRG3
   firmware. As since PRG32 Phase F increments 11 and 12, a write or import equal to the stored save stores nothing
   and keeps its sequence, and a cartridge's changed write of a slot within 1000 ms of that slot's last write
   returns `PRG32_SAVE_ERR_BUSY` (-8). The minimum interval starts again when the app starts.
+- Debug output (call #181, ABI 1.17, `core`, no feature bit): `prg32_debug(const char *format, ...)` formats like
+  C `printf()`, reading the variadic words as an RV32 ILP32 caller passes them (a1 to a7, then the stack; 64-bit
+  values in an even-aligned pair; a `long double` by reference), and cuts a line longer than 255 bytes to 252 bytes
+  and `...`, as the firmware's 256-byte buffer does. `prg32_debug(NULL)` prints nothing. The firmware writes the
+  line to the serial console after the tag `prg32_cartridge_debug`; `prg32qt-headless` writes
+  `prg32_cartridge_debug: <line>` to standard error and the app writes it to Qt's message log (the terminal on
+  desktops, logcat on Android, the unified log on iOS and tvOS). `%n` stores the count in guest memory; a conversion
+  the C standard does not define is printed as written.
 - Typed keys (call #179): up to 32 characters wait, typed by the device protocol's TYPE message, by
   `POST /api/type` with the same rules, and by a physical keyboard in the player, which also presses the buttons
   its keys map to; keys typed before a cartridge loads are dropped. Touch controls press buttons only.

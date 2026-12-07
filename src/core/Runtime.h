@@ -3,6 +3,7 @@
 #pragma once
 #include "Audio.h"
 #include "Cartridge.h"
+#include "DebugFormat.h"
 #include "Framebuffer.h"
 #include "Multiplayer.h"
 #include "Rv32Cpu.h"
@@ -18,7 +19,7 @@
 #include <vector>
 namespace prg32 {
 /**
- * Owns one cartridge execution session and installs all 181 entries of the PRG32 ABI 1.16 table.
+ * Owns one cartridge execution session and installs all 182 entries of the PRG32 ABI 1.17 table.
  * Entries whose features are not in ProvidedFeatures return a neutral value (see hostCallCore()).
  */
 class Runtime {
@@ -40,13 +41,13 @@ class Runtime {
         std::string game, player;
         uint32_t score;
     };
-    /** Hash of the installed table: PRG32_ABI_HASH of firmware ABI 1.16 (prg32_abi_hash.h). */
-    static constexpr uint32_t CurrentAbiHash = 0x61cd4735u;
+    /** Hash of the installed table: PRG32_ABI_HASH of firmware ABI 1.17 (prg32_abi_hash.h). */
+    static constexpr uint32_t CurrentAbiHash = 0xfe1f7da3u;
     /**
-     * Hashes of earlier tables that are unchanged prefixes of this one, in PRG32_ABI_COMPAT_HASH_0..11
-     * order: 1.5 (133 entries), 1.6, 1.6 and 1.7 as void records, 1.8 (0x71b93e23), then 1.9 to 1.15.
+     * Hashes of earlier tables that are unchanged prefixes of this one, in PRG32_ABI_COMPAT_HASH_0..12
+     * order: 1.5 (133 entries), 1.6, 1.6 and 1.7 as void records, 1.8 (0x71b93e23), then 1.9 to 1.16.
      */
-    static constexpr std::array<uint32_t, 12> CompatibleAbiHashes = {0x006427c2u,
+    static constexpr std::array<uint32_t, 13> CompatibleAbiHashes = {0x006427c2u,
                                                                      0x6be6e8d0u,
                                                                      0x260f6136u,
                                                                      0xb3845925u,
@@ -57,7 +58,8 @@ class Runtime {
                                                                      0x544d8242u,
                                                                      0x22f1daaeu,
                                                                      0xe9738f6cu,
-                                                                     0x202d7587u};
+                                                                     0x202d7587u,
+                                                                     0x61cd4735u};
     static constexpr uint32_t HostBase = 0xf0000000u;
     /**
      * Instructions one guest call (init, update or draw) may retire before the runtime reports a hung
@@ -69,10 +71,17 @@ class Runtime {
     static constexpr uint64_t CallInstructionBudget = 100'000'000u;
     /** Budget for the cartridge's init call; the same hang detector as CallInstructionBudget. */
     static constexpr uint64_t InitInstructionBudget = 100'000'000u;
-    /** Entries in the installed ABI table: the count of prg32/abi/prg32_abi.json in firmware ABI 1.16. */
-    static constexpr uint32_t AbiFunctionCount = 181u;
+    /** Entries in the installed ABI table: the count of prg32/abi/prg32_abi.json in firmware ABI 1.17. */
+    static constexpr uint32_t AbiFunctionCount = 182u;
     /** Minor version of the installed ABI table. */
-    static constexpr uint16_t AbiMinorVersion = 16u;
+    static constexpr uint16_t AbiMinorVersion = 17u;
+    /**
+     * PRG32_ABI_FN_PRG32_DEBUG: prg32_debug(const char *format, ...), appended by ABI 1.17. It is a `core`
+     * entry, so no feature bit announces it.
+     */
+    static constexpr uint32_t AbiDebugCall = 181u;
+    /** Tag the firmware prints before each prg32_debug() line (components/prg32/prg32_debug.c). */
+    static constexpr const char* DebugLineTag = "prg32_cartridge_debug";
     static constexpr uint32_t FeatureAudio = 1u << 0, FeatureWifi = 1u << 1, FeatureMultiplayer = 1u << 2,
                               FeatureMetrics = 1u << 3, FeatureAudioPlus = 1u << 4, FeatureKeyboard = 1u << 5,
                               FeatureTilemap = 1u << 6, FeaturePlatformer = 1u << 7, FeatureSprites = 1u << 8;
@@ -90,12 +99,12 @@ class Runtime {
     /**
      * PRG32_FEATURE_SAVE_MIN_INTERVAL: the save store refuses a cartridge's changed write of a slot less than
      * 1000 ms after its last one with PRG32_SAVE_ERR_BUSY (Phase F increment 12). It adds no table entry, so
-     * the ABI stays 1.16 with the same hash.
+     * the ABI hash does not change for it.
      */
     static constexpr uint32_t FeatureSaveMinInterval = 1u << 21;
     /**
      * PRG32_FEATURE_AUDIO_MOD_INVERT_LOOP: the MOD player performs EFx, which inverts the bytes of a sample's
-     * loop in a RAM copy (PRG32 Phase D increment 19). It adds no table entry, so the ABI stays 1.16.
+     * loop in a RAM copy (PRG32 Phase D increment 19). It adds no table entry of its own.
      */
     static constexpr uint32_t FeatureAudioModInvertLoop = 1u << 22;
     /**
@@ -107,7 +116,7 @@ class Runtime {
         FeatureAudioLongSamples | FeatureAudioModExtended | FeatureAudioMix | FeatureAudioHandles |
         FeatureAudioModInvertLoop;
     /**
-     * Features this host implements. prg32_read_mouse() #180 is installed so the table matches ABI 1.16,
+     * Features this host implements. prg32_read_mouse() #180 is installed so the table matches ABI 1.17,
      * but its feature bit is not set: no host mouse is mapped. The audio entries #151-#178 are provided
      * only with the firmware audio engine; otherwise a cartridge that requires them is refused at load.
      */
@@ -235,6 +244,14 @@ class Runtime {
     /** The value a host call returns in a0. */
     void setHostResult(uint32_t value) {
         cpu_.setReg(10, value);
+    }
+    /**
+     * Receive each line a cartridge prints with prg32_debug() (ABI #181), already formatted and cut to
+     * DebugLineMaxBytes, without the tag or the newline. With no receiver the runtime writes
+     * "prg32_cartridge_debug: <line>" to standard error, as the firmware writes it to the serial console.
+     */
+    void setDebugLineCallback(std::function<void(const std::string&)> receiver) {
+        debugLine_ = std::move(receiver);
     }
     void setLEDCallback(std::function<void(RGBState)> cb) {
         ledCallback_ = std::move(cb);
@@ -378,6 +395,9 @@ class Runtime {
     std::function<void()> present_;
     std::function<void(RGBState)> ledCallback_;
     std::function<void(uint32_t)> hostBefore_, hostAfter_;
+    std::function<void(const std::string&)> debugLine_;
+    /** ABI #181 prg32_debug(): format the guest's line and hand it to debugLine_ or standard error. */
+    void debugCall();
     std::string log_;
     std::chrono::steady_clock::time_point started_;
     uint32_t rng_ = 0x12345678u;

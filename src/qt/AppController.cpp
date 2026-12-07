@@ -6,6 +6,7 @@
 #include "QtMultiplayerService.h"
 #include "RiscVDisassembler.h"
 #include "SaveFiles.h"
+#include <QDebug>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -61,6 +62,11 @@ AppController::AppController(QObject* p)
             &AppController::multiplayerCurrentServerChanged);
     // As the firmware does when Wi-Fi connects: look for a local server before a game asks for a room.
     multiplayer_->searchLocalNetwork();
+    // prg32_debug() lines (ABI #181) go to Qt's message log: the terminal on desktops, logcat on Android
+    // and Android TV, and the unified log on iOS and tvOS, where standard error is not shown.
+    rt_.setDebugLineCallback([](const std::string& line) {
+        qInfo().noquote().nospace() << prg32::Runtime::DebugLineTag << ": " << QString::fromStdString(line);
+    });
     rt_.setLEDCallback([this](prg32::RGBState v) {
         led_ = v;
         emit ledChanged();

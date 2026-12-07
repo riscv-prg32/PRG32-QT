@@ -4,6 +4,16 @@ All notable changes to PRG32-QT will be documented here. The project follows Sem
 
 ## [Unreleased]
 
+- PRG32 ABI 1.17 (hash `0xfe1f7da3`, 182 entries; PRG32 `development` `398299d`, PR #60). Index 181 is
+  `prg32_debug(const char *format, ...)`, a `core` entry without a feature bit: the host formats the line like C
+  `printf()` from the RV32 ILP32 variadic arguments, cuts a line over 255 bytes to 252 bytes and `...` as the
+  firmware does, ignores `prg32_debug(NULL)`, and writes `prg32_cartridge_debug: <line>` to standard error
+  (`prg32qt-headless`) or to Qt's message log (the app). ABI 1.16 cartridges (`0x61cd4735`) stay accepted, and
+  `cart_abi_minor` becomes 17 with an unchanged feature mask. `Runtime::setDebugLineCallback()` receives the lines.
+- `PRG32_SDK_REVISION` moves to `398299d`; the firmware audio engine is unchanged since `d57c705`.
+- New CTest `prg32qt_debug_probe` runs `tests/fixtures/DebugProbe.prg32`, PRG32's own `prg32_debug()` probe built at
+  that revision, and requires the lines the firmware printed on QEMU.
+
 - `PRG32_SDK_REVISION` moves to `development` `d57c705` (Bluetooth removed, the asynchronous display flush and the
   free-heap targets are firmware-only and change nothing here). The firmware audio engine of that revision performs
   the MOD effect EFx, which inverts a sample's loop bytes in a RAM copy (PRG32 Phase D increment 19), so the feature

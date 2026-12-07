@@ -11,13 +11,14 @@ option(PRG32QT_TV_MODE "Build a controller-first fullscreen TV application" OFF)
 # mix. On by default; OFF keeps the older float mixer (no ADSR), which is not an audio reference.
 option(PRG32QT_FIRMWARE_AUDIO "Render sound with the PRG32 firmware audio engine" ON)
 set(PRG32_SDK_DIR "" CACHE PATH "PRG32 SDK checkout (default: the pinned PRG32_SDK_REVISION, fetched)")
-set(PRG32_SDK_REVISION "d57c705421c039ba752eac55be1fd26c7a2deb3b" CACHE STRING "PRG32 SDK commit fetched when PRG32_SDK_DIR is empty")
+set(PRG32_SDK_REVISION "398299d39a8a0eb2093d1f9560f2e3129b86f5bd" CACHE STRING "PRG32 SDK commit fetched when PRG32_SDK_DIR is empty")
 
 file(WRITE "${CMAKE_BINARY_DIR}/prg32qt-version.txt" "${PRG32QT_VERSION}\n")
 
 add_library(prg32qt_core
     src/core/Audio.cpp
     src/core/Cartridge.cpp
+    src/core/DebugFormat.cpp
     src/core/Framebuffer.cpp
     src/core/PerformanceTiming.cpp
     src/core/RiscVDisassembler.cpp
@@ -72,6 +73,11 @@ if(PRG32QT_BUILD_TESTS)
   add_test(NAME prg32qt_ios_fixture_asteroids COMMAND prg32qt-headless ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/Asteroids.prg32 300)
   add_test(NAME prg32qt_ios_fixture_bach COMMAND prg32qt-headless ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/Bach.prg32 300)
   add_test(NAME prg32qt_performance_contract COMMAND prg32qt-headless ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/PerformanceTest.prg32 605 --require-performance)
+  # ABI 1.17 prg32_debug() (#181): PRG32 evidence/pr60-debug-2026-12-07/debug_probe.c built with the SDK at
+  # 398299d. Its lines must match the firmware's QEMU console, including the 255-byte cut ending "...".
+  add_test(NAME prg32qt_debug_probe COMMAND prg32qt-headless ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/DebugProbe.prg32 61)
+  set_tests_properties(prg32qt_debug_probe PROPERTIES PASS_REGULAR_EXPRESSION
+      "prg32_cartridge_debug: DBGCHECK init 42 text 0xbeef.*prg32_cartridge_debug: DBGCHECK frame 30.*cdddddddddd\\.\\.\\..*DBGCHECK frame 60")
 endif()
 
 if(PRG32QT_BUILD_APP)
