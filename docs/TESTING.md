@@ -2,6 +2,27 @@
 
 PRG32-QT uses layered validation.
 
+## Pre-merge macOS check of `development` at `031fefb` (2026-12-07)
+
+The tree to merge into `main`: ABI 1.17 `prg32_debug()`, MOD EFx and the audio wall clock, pinned to SDK `398299d`.
+Apple M4 Max, macOS 26.6.2, Homebrew Qt 6.12.1, fresh build directories.
+
+- `clang-format` 23.1.7 dry run on the changed sources and `scripts/check-docs.py`: pass.
+- Portable core, Release (`-DPRG32QT_BUILD_APP=OFF`): CTest 5 of 5, `prg32qt_debug_probe` included; the Store
+  parser unit tests: 9 of 9.
+- `scripts/build-macos.sh` with `QT_ROOT=/opt/homebrew`: CTest 9 of 9 run, 8 passed, `prg32qt_multiplayer` skipped
+  (no server named). The Qt 6.8.3 kit in `~/Qt` still fails to link on macOS 26 (AGL).
+- Whole Store, 900 frames, media verification and input sweep, Release headless runner: Accurate and Unlimited both
+  `catalog=39 passed=37 skipped_nonportable=2 failed=0` (`space_invaders`, `terraforge`). Every Accurate row matches
+  the ABI 1.17 record; Unlimited differs in the hash and event counts of eight cartridges, as its pacing follows the
+  host.
+- App (unoptimized build) on the MacBook Pro Speakers, loaded through `/api/games`: `DebugProbe.prg32` printed the
+  same five `prg32_cartridge_debug:` lines as `prg32qt-headless`, the long one cut to 255 bytes ending `...`, and
+  `/api/runtime` reported `cart_abi_minor` 17. Pompeii 2.2.1 at 7 FPS (130 ms frames) for 30 s: no underrun, no
+  dropped frame, queue steady at 3,700 to 4,000 frames, and 10.33 to 10.37 s of device time per 10.3 to 10.4 s
+  sample. No listening check.
+- Not built here: Windows, Linux Qt app, Raspberry Pi OS, Android, Android TV, iOS and Apple TV; CI builds them.
+
 ## Audio on a wall clock: Pompeii on the iPhone (2026-12-07)
 
 Pompeii crackled on an iPhone 12 Pro Max: its frames take 40 to 50 ms there, the engine rendered 33 ms per frame,
