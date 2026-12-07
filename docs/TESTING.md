@@ -2,6 +2,20 @@
 
 PRG32-QT uses layered validation.
 
+## Per-call instruction budget raised to 100 million (2026-12-07)
+
+`Runtime::InitInstructionBudget` and `Runtime::CallInstructionBudget` replace the literal 20 and 10 million budgets
+of `init`, `update` and `draw`. Pompeii 2.2.0 exceeded 10 million in play on PRG32-iOS, which shared the limit.
+
+- `testCallInstructionBudget`: a 12.6 million instruction call completes; a call that never returns stops with
+  "instruction budget exhausted". `ctest --output-on-failure` passes 4 of 4 in Release and in Debug. The working
+  tree also held the uncommitted Phase F save-store changes.
+- Whole Store, Release headless runner, 900 frames, media verification and input sweep, one shared package cache:
+  Accurate and Unlimited both `catalog=38 passed=36 skipped_nonportable=2 failed=0` (`space_invaders`,
+  `terraforge` non-portable). Graphics and audio counts were not compared row by row with the previous run. No
+  listening check. The scene in which Pompeii exceeded the old limit was not reproduced in the headless runner.
+- `scripts/check-docs.py` passes. Only macOS was built; the other platforms are left to CI.
+
 ## Phase F save store: busy interval, equal-write skip, atomic files (2026-12-07)
 
 The save store follows PRG32 `development` `2c75b69` (Phase F increments 3 to 14): `PRG32_SAVE_ERR_BUSY`, feature

@@ -891,12 +891,44 @@ static void testSaveCalls() {
     assert(guestWord(runtime, Results + 36) == uint32_t(SaveErrorInvalid));
     assert(!store.entry("name:abi-test", 1));
 }
+/**
+ * A guest call longer than the former 10 million instructions (heavy Pompeii frames come close) completes
+ * under Runtime::CallInstructionBudget, while a call that never returns still stops with "instruction budget
+ * exhausted".
+ */
+static void testCallInstructionBudget() {
+    // Loop counter in t0 (x5); 0x600 << 12 = 6,291,456 iterations of two instructions each.
+    const uint32_t loopUpperImmediate = 0x600u;
+    const uint32_t luiT0 = (loopUpperImmediate << 12) | (5u << 7) | 0x37u;
+    // addi t0, t0, -1: I-type, imm[11:0] = 0xfff.
+    const uint32_t decrementT0 = (0xfffu << 20) | (5u << 15) | (5u << 7) | 0x13u;
+    // bne t0, x0, -4: B-type with imm[12|10:5] = 0x7f and imm[4:1|11] = 0x1d.
+    const uint32_t branchBack = (0x7fu << 25) | (5u << 15) | (1u << 12) | (0x1du << 7) | 0x63u;
+    // jalr x0, 0(ra): return to the host.
+    const uint32_t returnToHost = (1u << 15) | 0x67u;
+    // jal x0, -4 (J-type, imm[20|10:1|11|19:12] = 0xffdff): jump back to the branch forever.
+    const uint32_t jumpBackForever = (0xffdffu << 12) | 0x6fu;
+    std::vector<uint8_t> memory(64);
+    const uint32_t program[] = {luiT0, decrementT0, branchBack, returnToHost};
+    memcpy(memory.data(), program, sizeof program);
+    std::string error;
+    Rv32Cpu cpu;
+    cpu.reset(0x1000, &memory);
+    assert(cpu.call(0x1000, 0, Runtime::CallInstructionBudget, error));
+    assert(cpu.retiredInstructions() > 10'000'000u);
+    memcpy(memory.data() + 12, &jumpBackForever, 4);
+    cpu.reset(0x1000, &memory);
+    const uint64_t smallBudget = 1000u;
+    assert(!cpu.call(0x1000, 0, smallBudget, error));
+    assert(error == "instruction budget exhausted");
+}
 
 int main() {
 #ifdef PRG32QT_FIRMWARE_AUDIO
     testFirmwareAudioTrustBoundary();
     testFirmwareAudioExtendedCalls();
 #endif
+    testCallInstructionBudget();
     testAbi18Calls();
     testAnalogStick();
     testAbiHashZeroRefused();

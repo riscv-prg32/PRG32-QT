@@ -59,6 +59,16 @@ class Runtime {
                                                                      0xe9738f6cu,
                                                                      0x202d7587u};
     static constexpr uint32_t HostBase = 0xf0000000u;
+    /**
+     * Instructions one guest call (init, update or draw) may retire before the runtime reports a hung
+     * cartridge. The ESP32-C6 console and the PRG32 ABI define no such limit, so this is only a hang
+     * detector, not a performance gate. Pompeii 2.2.0 retires up to 9.6 million instructions in one update
+     * plus draw and, on PRG32-iOS, exceeded the former 10 million per call during play. PRG32-iOS uses the
+     * same value.
+     */
+    static constexpr uint64_t CallInstructionBudget = 100'000'000u;
+    /** Budget for the cartridge's init call; the same hang detector as CallInstructionBudget. */
+    static constexpr uint64_t InitInstructionBudget = 100'000'000u;
     /** Entries in the installed ABI table: the count of prg32/abi/prg32_abi.json in firmware ABI 1.16. */
     static constexpr uint32_t AbiFunctionCount = 181u;
     /** Minor version of the installed ABI table. */
