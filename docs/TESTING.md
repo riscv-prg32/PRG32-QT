@@ -13,8 +13,10 @@ compatible) and formats `prg32_debug()` (#181) in `DebugFormat`. Apple M4 Max, m
   firmware printed on QEMU, including the 255-byte cut.
 - macOS app with Homebrew Qt 6: CTest 9 of 9 run, 8 passed, multiplayer skipped (no server named). The app printed
   the probe's lines to Qt's message log and reported minor 17 and hash `0xfe1f7da3` in `/api/runtime`.
-- Linux core (Ubuntu 24.04 arm64 container, GCC 13.3, `-Wall -Wextra`): CTest 5 of 5. iOS arm64 Release, unsigned:
-  `BUILD SUCCEEDED`, not installed on a device.
+- Linux core (Ubuntu 24.04 arm64 container, GCC 13.3, `-Wall -Wextra`): CTest 5 of 5.
+- iPhone 12 Pro Max, signed Release (team `B57UXM7RWR`): the probe ran at 30 FPS and its `prg32_debug()` lines
+  reached the `devicectl --console` output unchanged (255-byte cut included); `/api/runtime` reported minor 17 and
+  hash `0xfe1f7da3`; Pompeii 2.2.1 (ABI 1.16) loaded and ran at 30 FPS.
 - `clang-format` 18.1.3 and 23.1.7 dry runs and `scripts/check-docs.py` pass.
 - Whole Store, 900 frames, media verification and input sweep: Accurate and Unlimited both
   `catalog=39 passed=37 skipped_nonportable=2 failed=0`; the Accurate counts of every cartridge also in the previous

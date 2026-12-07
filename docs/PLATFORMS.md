@@ -142,7 +142,8 @@ xcrun devicectl device process launch --device <device-udid> --terminate-existin
 xcrun devicectl device capture screenshot --device <device-udid> --destination screen.png
 ```
 
-Last verified on a device on 2026-12-06: iPhone 12 Pro Max (iPhone13,4, arm64), PRG32 SDK `development` `41769e3`,
+Last verified on a device on 2026-12-07: iPhone 12 Pro Max (iPhone13,4, arm64), ABI 1.17, PRG32 SDK `development`
+`398299d` (audio engine as `d57c705`),
 Qt 6.8.3; see `docs/TESTING.md`.
 
 The default Store uses HTTPS. The existing App Transport Security allowance remains only for user-configured

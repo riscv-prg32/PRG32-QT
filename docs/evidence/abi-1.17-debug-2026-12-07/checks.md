@@ -20,8 +20,16 @@ Builds and tests:
 - Portable core, Release, AppleClang: CTest 5 of 5.
 - Linux core: Ubuntu 24.04 container (arm64), GCC 13.3, Release, `-Wall -Wextra`, `PRG32_SDK_DIR` at `398299d`:
   CTest 5 of 5; the only warning is the existing unused `rs1` in `Rv32Cpu.cpp`.
-- iOS: `scripts/build-ios.sh`, arm64 Release, unsigned: `BUILD SUCCEEDED`. Not installed on a device. That build
-  folder kept its cached `PRG32_SDK_REVISION` (`d57c705`), whose audio engine is identical to `398299d`.
+- iOS: `scripts/build-ios.sh`, arm64 Release: `BUILD SUCCEEDED` unsigned and signed. That build folder kept its
+  cached `PRG32_SDK_REVISION` (`d57c705`), whose audio engine is identical to `398299d`.
+- iPhone 12 Pro Max (iPhone13,4, arm64), Qt 6.8.3, Release signed by team `B57UXM7RWR`
+  (`IOS_TEAM_ID=B57UXM7RWR IOS_DESTINATION='platform=iOS,id=<udid>' scripts/build-ios.sh`), installed with
+  `devicectl` and started with `--cartridge DebugProbe.prg32 --console`: the probe ran at 30 FPS showing
+  `DEBUG CHECK`, and the console received 77 `prg32_cartridge_debug:` lines (init, then frames 30 to 1140 every
+  30 frames, until the next launch replaced the app), the same text as on QEMU and the desktop; each long line is 255 bytes (76 a, 76 b, 76 c, 10 d, `...`)
+  ([console](iphone-console.txt)). `/api/runtime` over Wi-Fi reported `cart_abi_minor` 17, `cart_abi_hash`
+  `0xfe1f7da3` and `cart_abi_features` `0x6fffdd`. Pompeii 2.2.1 from the Store, an ABI 1.16 cartridge
+  (`0x61cd4735`), loaded and ran its title screen at 30 FPS. No listening check, no touch input exercised.
 - `clang-format --dry-run --Werror` with 18.1.3 (Ubuntu 24.04, CI's package) and 23.1.7: pass.
 - `scripts/check-docs.py`: pass.
 
