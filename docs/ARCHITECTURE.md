@@ -26,19 +26,29 @@ returning to normal frame execution.
 
 ### Synthetic ABI
 
-The runtime installs the PRG32 ABI 1.16 table in guest-visible memory and maps 181 ABI entries to synthetic
-host-call addresses. Current ABI hash `0x61cd4735` is accepted, and so are the compatible hashes of firmware
+The runtime installs the PRG32 ABI 1.17 table in guest-visible memory and maps 182 ABI entries to synthetic
+host-call addresses. Current ABI hash `0xfe1f7da3` is accepted, and so are the compatible hashes of firmware
 `prg32_abi_hash.h`: `0x006427c2`, `0x6be6e8d0`, `0x260f6136`, `0xb3845925`, `0x71b93e23` (ABI 1.8), `0x37657de4`,
-`0x0c8e97ea`, `0xa54883e7`, `0x544d8242`, `0x22f1daae`, `0xe9738f6c`, and `0x202d7587` (ABI 1.15), each an unchanged
-prefix of the 1.16 table (`Runtime::abiHashCompatible()`).
+`0x0c8e97ea`, `0xa54883e7`, `0x544d8242`, `0x22f1daae`, `0xe9738f6c`, `0x202d7587` (ABI 1.15), and `0x61cd4735`
+(ABI 1.16), each an unchanged prefix of the 1.17 table (`Runtime::abiHashCompatible()`).
 
 The provided feature mask intentionally includes only implemented public PRG32 services: audio, multiplayer,
 metrics, extended audio, tile maps, platform helpers, sprites, saves, the save minimum interval, and read_key,
 and, with the firmware audio
 engine (`PRG32QT_FIRMWARE_AUDIO`, the default), the audio features of ABI 1.10 to 1.15. Wi-Fi and the
 keyboard/text-input screens keep safe unavailable/stub semantics and are not advertised. `prg32_read_mouse()` (#180)
-exists only so the table has the 1.16 layout; its feature is not advertised, so the loader refuses a cartridge that
+exists only so the table has the 1.17 layout; its feature is not advertised, so the loader refuses a cartridge that
 requires it.
+
+ABI 1.17 appends `prg32_debug(const char *format, ...)` at index 181 (`Runtime::AbiDebugCall`), a `core` entry with
+no feature bit. `Runtime::debugCall()` reads the format at a0 and gives `formatDebugLine()` (`src/core/DebugFormat.*`)
+the variadic argument slots of the RV32 ILP32 convention: slots 1 to 7 are a1 to a7 and slot 8 onwards are the words
+at the caller's stack pointer (x2); a 64-bit value (`ll`, `j`, a promoted `double`) starts at the next even slot, and
+a `long double` (IEEE binary128, wider than two words) arrives by reference. Each conversion is rebuilt from its parsed
+flags, width, precision and length and printed with the host's `snprintf()`, with width and precision capped at 256
+so a guest cannot make the host allocate more than a line. The line is cut as `prg32_debug.c` cuts it (more than 255
+bytes keeps 252 and `...`) and goes to `Runtime::setDebugLineCallback()`, or to standard error as
+`prg32_cartridge_debug: <line>` when no receiver is set. `AppController` sends it to `qInfo()`.
 
 The audio calls #151 to #178 are installed in `Runtime` with neutral results; with the firmware audio engine,
 `FirmwareAudio`'s after-hook hands each one to the engine of PRG32 SDK `development` (`audio_mixer`,
@@ -60,7 +70,7 @@ and 12 (`prg32_save.c` at PRG32 `development` `2c75b69`):
   application and slot in RAM, survives a delete, starts at zero when the store is created (the host's "boot"),
   and is compared modulo 2^32 like the firmware's millisecond clock. Equal writes are compared first and never
   refused; host imports and deletes are not limited and do not start the time; a refused write does not restart
-  it. The feature bit `PRG32_FEATURE_SAVE_MIN_INTERVAL` (`1 << 21`) is provided; the ABI stays 1.16.
+  it. The feature bit `PRG32_FEATURE_SAVE_MIN_INTERVAL` (`1 << 21`) is provided; it adds no table entry.
 - `SaveStore::stats()` counts `appends` (writes, imports and deletes that changed the store), `failures` (refused
   persistence), `skipped` and `busy`.
 
@@ -124,7 +134,9 @@ With `PRG32QT_FIRMWARE_AUDIO=ON`, the default, `FirmwareAudio` makes the sound a
 
 The engine trusts the layout of an `AUD0` block, so `FirmwareAudio::attach` gives it a block only when the PRG2 header sets the audio flag and `AudioBlock::parse` accepted that block. This matches the console's flag check; any other trailing `AUD0` bytes are ignored.
 
-`QtAudioEngine` queues at most half a second of engine PCM and resamples it to the device. Loading a cartridge, stopping, or pausing clears the queue. At the 33 ms precise timer the queue stays small. In Unlimited mode frames outrun real time, so the oldest queued audio is dropped and counted: sound there is not a faithful recording of the run. Use `prg32qt-headless --audio-wav` for that.
+On the console the audio task mixes on its own real-time clock, so a slow frame never starves the speaker. The app does the same: after each frame, `AppController` calls `FirmwareAudio::advanceTo()` with a wall clock (`audioClock_`) plus a 120 ms lead, so the engine renders up to real time even when frames run late (Pompeii on an iPhone 12 takes 40 to 50 ms a frame). The clock starts at the first finished frame after a load or resume, so init and paused time are neither queued as latency nor made up afterwards. The frame-based schedule above still applies when frames keep up, and in debug mode the app keeps to it alone. `prg32qt-headless` never calls `advanceTo()`, so its PCM, hash and WAV stay deterministic.
+
+`QtAudioEngine` queues at most one second of engine PCM and resamples it to the device. Loading a cartridge, stopping, or pausing clears the queue. Qt fills the device buffer from the GUI thread, which a heavy frame blocks, so the buffer is 250 ms; while the engine streams, `readData()` returns only the frames the queue can fill, so the device buffer holds queued sound rather than silence. An empty queue still gets a full request of silence, counted in `underrun_device_frames`. In Unlimited mode frames outrun real time, so the oldest queued audio is dropped and counted: sound there is not a faithful recording of the run. Use `prg32qt-headless --audio-wav` for that.
 
 ### Scores and metrics
 

@@ -90,6 +90,20 @@ Debugger state includes the effective guest PC, update/draw phase, pause state, 
 breakpoints, disassembly HTML, and the requested memory bytes. Reads are limited to 1024 bytes. See
 [Network discovery and SDK access](NETWORKING.md) for endpoint discovery and the complete HTTP contract.
 
+## Debug lines from a cartridge
+
+A cartridge built for ABI 1.17 can print a line with `prg32_debug(const char *format, ...)` (ABI #181), which takes
+the C `printf()` conversions. The line needs neither debug mode nor the debugger:
+
+- `prg32qt-headless` writes `prg32_cartridge_debug: <line>` to standard error.
+- The app writes the same text to Qt's message log: the terminal that started it on Windows, Linux, Raspberry Pi
+  OS and macOS, logcat on Android and Android TV, and the unified log (Xcode console, Console.app) on iOS and
+  Apple TV.
+
+A line longer than 255 bytes keeps its first 252 bytes and ends with `...`, and `prg32_debug(NULL)` prints nothing,
+as on the console, where the firmware writes the line to the serial console. Text arguments (`%s`) are read from
+guest memory up to their precision or 1024 bytes.
+
 ## Troubleshooting
 
 - If the debugger is not visible, leave fullscreen and confirm the Settings option is enabled.

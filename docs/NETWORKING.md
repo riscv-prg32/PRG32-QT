@@ -55,6 +55,12 @@ Before any cartridge is loaded, `/api/runtime` reports the default load address 
 This lets the SDK validate the first upload rather than incorrectly treating an idle runtime as having zero
 cartridge memory.
 
+`/api/runtime` also reports `diag.frame_us` (host time of the last frame, in microseconds) and `diag.fps`, and
+`audio_output`: the output `device`, the sink `state`, `processed_us`, the engine frames the device has taken
+(`firmware_frames`), the frames still queued (`queued_frames`), frames dropped from a full queue
+(`dropped_frames`), and device frames left silent by an empty queue (`underrun_device_frames`). PRG32-QT adds these
+fields; the firmware does not report them.
+
 ## Device HTTP API
 
 The discovery document at `GET /api` lists the active endpoints. The current host provides:

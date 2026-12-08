@@ -450,6 +450,37 @@ static void testFirmwareAudioTrustBoundary() {
         firmware.take();
     }
 }
+// advanceTo(): the live app's real-time clock renders ahead of the frames, in whole milliseconds, never
+// twice.
+static void testFirmwareAudioAdvanceTo() {
+    constexpr uint64_t Millisecond = 1000000ull;
+    constexpr size_t StereoValuesPerFrame = 2;
+    TestCode code;
+    code.begin();
+    code.end();
+    const uint32_t updateOffset = code.begin();
+    code.end();
+    auto cart = testCartridge(code, updateOffset, updateOffset);
+    assert(cart);
+    std::vector<uint8_t> image(sizeof(CartHeaderV2) + code.words.size() * 4);
+    Runtime runtime;
+    NullAudioSink silent;
+    runtime.setAudioSink(&silent);
+    FirmwareAudio firmware;
+    std::string error;
+    assert(firmware.attach(runtime, *cart, image, error));
+    assert(runtime.load(*cart, error) && runtime.init(error));
+    firmware.advanceTo(120 * Millisecond + Millisecond / 2);
+    assert(firmware.audioNanoseconds() == 120 * Millisecond);
+    // The engine mixes whole 20 ms buffers: 120 ms is six of them, 2646 frames at 22050 Hz.
+    assert(firmware.take().size() == size_t(FirmwareAudio::SampleRate) * 120 / 1000 * StereoValuesPerFrame);
+    // An earlier time, and a frame whose start (33 ms) the clock has passed, render nothing more.
+    firmware.advanceTo(60 * Millisecond);
+    assert(runtime.frame(0, error));
+    firmware.frameDone();
+    assert(firmware.audioNanoseconds() == 120 * Millisecond);
+    assert(firmware.take().empty());
+}
 // ABI #151-#178 reach the firmware engine (components/prg32_audio of PRG32 SDK development 41769e3).
 static void testFirmwareAudioExtendedCalls() {
     constexpr uint32_t Results = TestLoadAddress + 0xa00u;
@@ -496,20 +527,23 @@ static void testFirmwareAudioExtendedCalls() {
     assert(guestWord(runtime, Results + 16) == 0xffffffffu);
 }
 #endif
-// ABI 1.16 table: the hashes of prg32_abi_hash.h, the provided features, and the input rules of Phase E.
-static void testAbi116Table() {
-    static_assert(Runtime::CurrentAbiHash == 0x61cd4735u);
+// ABI 1.17 table: the hashes of prg32_abi_hash.h, the provided features, and the input rules of Phase E.
+static void testAbi117Table() {
+    static_assert(Runtime::CurrentAbiHash == 0xfe1f7da3u);
+    static_assert(Runtime::AbiFunctionCount == 182u);
+    static_assert(Runtime::AbiMinorVersion == 17u);
+    static_assert(Runtime::AbiDebugCall == 181u);
     static_assert((Runtime::ProvidedFeatures & Runtime::FeatureSaves) == (1u << 9));
-    // PRG32_FEATURE_SAVE_MIN_INTERVAL: provided without changing the ABI 1.16 table or its hash.
+    // PRG32_FEATURE_SAVE_MIN_INTERVAL: a feature bit without a table entry of its own.
     static_assert((Runtime::ProvidedFeatures & Runtime::FeatureSaveMinInterval) == (1u << 21));
-    static_assert(Runtime::CurrentAbiHash == 0x61cd4735u);
     static_assert(SaveErrorBusy == -8);
     static_assert((Runtime::ProvidedFeatures & Runtime::FeatureReadKey) == (1u << 19));
     // read_mouse (bit 20) is not provided. audio_pcm16 (bit 10) to audio_handles (bit 18) are provided
     // exactly when the firmware audio engine performs ABI #151-#178.
     constexpr uint32_t ReadMouse = 1u << 20;
+    // audio_mod_invert_loop (bit 22) comes with the engine too (PRG32 Phase D increment 19).
     constexpr uint32_t EngineAudio = (1u << 10) | (1u << 11) | (1u << 12) | (1u << 13) | (1u << 14) |
-                                     (1u << 15) | (1u << 16) | (1u << 17) | (1u << 18);
+                                     (1u << 15) | (1u << 16) | (1u << 17) | (1u << 18) | (1u << 22);
     static_assert((Runtime::ProvidedFeatures & ReadMouse) == 0);
     static_assert(Runtime::FirmwareEngineAudioFeatures == EngineAudio);
 #ifdef PRG32QT_FIRMWARE_AUDIO
@@ -529,7 +563,8 @@ static void testAbi116Table() {
                                 0x22f1daaeu,
                                 0xe9738f6cu,
                                 0x202d7587u,
-                                0x61cd4735u})
+                                0x61cd4735u,
+                                0xfe1f7da3u})
         assert(Runtime::abiHashCompatible(hash));
     assert(!Runtime::abiHashCompatible(0));
     constexpr uint32_t Left = 1u << 0, Right = 1u << 1, Up = 1u << 2, Down = 1u << 3, A = 1u << 4;
@@ -553,6 +588,119 @@ static void testAbi116Table() {
     assert(runtime.frame(Left | Right | A, e));
     assert(guestWord(runtime, Results) == A);
     assert(guestWord(runtime, Results + 4) == 0);
+}
+// A GuestVarArgs over a fake guest: the slot words in `words` (slot 1 first) and memory in `memory`.
+struct FakeGuest {
+    std::vector<uint32_t> words;
+    std::vector<uint8_t> memory = std::vector<uint8_t>(64, 0);
+    static constexpr uint32_t Base = 0x1000u;
+    GuestVarArgs args() {
+        GuestVarArgs a;
+        a.word = [this](uint32_t slot) { return slot - 1 < words.size() ? words[slot - 1] : 0u; };
+        a.text = [this](uint32_t address, size_t limit) {
+            std::string text;
+            for (size_t i = 0; i < limit && address - Base + i < memory.size(); i++) {
+                const char c = char(memory[address - Base + i]);
+                if (!c)
+                    break;
+                text.push_back(c);
+            }
+            return text;
+        };
+        a.bytes = [this](uint32_t address, size_t length) {
+            return std::string(memory.begin() + (address - Base), memory.begin() + (address - Base + length));
+        };
+        a.store = [this](uint32_t address, uint64_t value, uint32_t width) {
+            for (uint32_t i = 0; i < width; i++)
+                memory[address - Base + i] = uint8_t(value >> (8 * i));
+        };
+        return a;
+    }
+};
+// prg32_debug() (#181, ABI 1.17): printf conversions over ILP32 variadic slots, the 255-byte cut, NULL.
+static void testDebugFormat() {
+    {
+        FakeGuest guest;
+        guest.words = {uint32_t(-42), 0xbeefu, 'Z', FakeGuest::Base, FakeGuest::Base};
+        std::memcpy(guest.memory.data(), "abc", 4);
+        assert(formatDebugLine("%d %#x %c [%5s] [%-4.2s] 100%%", guest.args()) ==
+               "-42 0xbeef Z [  abc] [ab  ] 100%");
+    }
+    {
+        // %llx after one word in slot 1 (a1): the pair starts at the next even slot, a2/a3.
+        FakeGuest guest;
+        guest.words = {7u, 0x9abcdef0u, 0x12345678u};
+        assert(formatDebugLine("%d %llx", guest.args()) == "7 123456789abcdef0");
+        // First argument 64-bit: slot 1 is odd, so the pair is slots 2 and 3 and slot 1 is padding.
+        FakeGuest padded;
+        padded.words = {0xffffffffu, 5u, 0u};
+        assert(formatDebugLine("%lld", padded.args()) == "5");
+    }
+    {
+        // A double is passed as its IEEE 754 bits in an aligned slot pair.
+        FakeGuest guest;
+        const double value = 2.5;
+        uint64_t bits = 0;
+        std::memcpy(&bits, &value, sizeof bits);
+        guest.words = {0u, uint32_t(bits), uint32_t(bits >> 32)};
+        assert(formatDebugLine("%.2f", guest.args()) == "2.50");
+    }
+    {
+        // A long double (binary128) is passed by reference: 1.5 has exponent 16383 and fraction bit 111 set.
+        FakeGuest guest;
+        guest.words = {FakeGuest::Base};
+        guest.memory[14] = 0xffu;
+        guest.memory[15] = 0x3fu;
+        guest.memory[13] = 0x80u;
+        assert(formatDebugLine("%.1Lf", guest.args()) == "1.5");
+    }
+    {
+        // `*` width and precision, %p, NULL %s, %hhd narrowing, %n, an unknown conversion, and a trailing %.
+        FakeGuest guest;
+        guest.words = {6u, 3u, 0x2au, 0x40801234u, 0u, 0x1ffu, FakeGuest::Base};
+        assert(formatDebugLine("[%*.*d] %p %s %hhd%n %k %", guest.args()) ==
+               "[   042] 0x40801234 (null) -1 %k %");
+        // %n stored the 29 bytes before it as a 32-bit int.
+        assert(guest.memory[0] == 29 && guest.memory[1] == 0);
+    }
+    {
+        // Longer than 255 bytes: 252 bytes of text and "...", as the firmware's 256-byte buffer.
+        FakeGuest guest;
+        const std::string line = formatDebugLine(std::string(300, 'a'), guest.args());
+        assert(line.size() == DebugLineMaxBytes);
+        assert(line == std::string(252, 'a') + "...");
+        assert(formatDebugLine(std::string(255, 'b'), guest.args()) == std::string(255, 'b'));
+        // A huge width is capped and then cut with the line.
+        guest.words = {1u};
+        assert(formatDebugLine("%2000000000d", guest.args()).size() == DebugLineMaxBytes);
+    }
+    {
+        // Slots 8 and above are the caller's stack words.
+        FakeGuest guest;
+        guest.words = {1, 2, 3, 4, 5, 6, 7, 8, 9};
+        assert(formatDebugLine("%d%d%d%d%d%d%d%d%d", guest.args()) == "123456789");
+    }
+    // Through the runtime: a cartridge writes its format to memory and calls #181 with a1-a3.
+    constexpr uint32_t Format = TestLoadAddress + 0x900u;
+    std::vector<std::string> lines;
+    Runtime runtime;
+    runtime.setDebugLineCallback([&](const std::string& line) { lines.push_back(line); });
+    runTestCartridge(runtime, [&](TestCode& c) {
+        // "n=%d %llx\0" as little-endian words.
+        const char text[12] = "n=%d %llx";
+        for (uint32_t word = 0; word < 3; word++) {
+            uint32_t value = 0;
+            std::memcpy(&value, text + word * 4, 4);
+            c.li(TestCode::T0, Format + word * 4);
+            c.li(TestCode::A0, value);
+            c.words.push_back(rvSw(TestCode::A0, TestCode::T0, 0));
+        }
+        c.call(Runtime::AbiDebugCall, {Format, 42u, 0x89abcdefu, 0x1u});
+        // prg32_debug(NULL) prints nothing.
+        c.call(Runtime::AbiDebugCall, {0u});
+    });
+    assert(lines.size() == 1);
+    assert(lines[0] == "n=42 189abcdef");
 }
 // prg32_read_key() (#179): typed keys are queued whole or refused, read oldest first, dropped at load.
 static void testReadKey() {
@@ -927,12 +1075,14 @@ int main() {
 #ifdef PRG32QT_FIRMWARE_AUDIO
     testFirmwareAudioTrustBoundary();
     testFirmwareAudioExtendedCalls();
+    testFirmwareAudioAdvanceTo();
 #endif
     testCallInstructionBudget();
     testAbi18Calls();
     testAnalogStick();
     testAbiHashZeroRefused();
-    testAbi116Table();
+    testAbi117Table();
+    testDebugFormat();
     testReadKey();
     // prg32_input_type_char(): printable ASCII and the five control keys type; anything else does not.
     assert(Runtime::typeCharacter('a') == 'a');
@@ -970,8 +1120,8 @@ int main() {
     static_assert(prg32qt::input::D == 256);
     static_assert(prg32qt::input::L == 512);
     static_assert(prg32qt::input::R == 1024);
-    static_assert(Runtime::AbiFunctionCount == 181);
-    static_assert(Runtime::AbiMinorVersion == 16);
+    static_assert(Runtime::AbiFunctionCount == 182);
+    static_assert(Runtime::AbiMinorVersion == 17);
     static_assert((Runtime::ProvidedFeatures & Runtime::FeatureMultiplayer) != 0);
     static_assert(sizeof(MultiplayerPeer) == 24);
     InputState input;

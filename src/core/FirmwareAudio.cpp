@@ -68,14 +68,20 @@ void FirmwareAudio::frameDone() {
 }
 
 void FirmwareAudio::catchUp() {
-    const uint64_t now = frames_ * VirtualClock::FramePeriodNanoseconds;
-    if (now <= audioNanoseconds_)
+    advanceTo(frames_ * VirtualClock::FramePeriodNanoseconds);
+}
+
+void FirmwareAudio::advanceTo(uint64_t nanoseconds) {
+    constexpr uint64_t NanosecondsPerMillisecond = 1000000ull;
+    // prg32_kit_audio_advance_ms() takes a 32-bit count; one minute bounds a single catch-up.
+    constexpr uint64_t MaximumAdvanceMilliseconds = 60000;
+    if (nanoseconds <= audioNanoseconds_)
         return;
-    const uint64_t ms = (now - audioNanoseconds_) / 1000000ull;
+    const uint64_t ms = (nanoseconds - audioNanoseconds_) / NanosecondsPerMillisecond;
     if (ms == 0)
         return;
-    audioNanoseconds_ += ms * 1000000ull;
-    prg32_kit_audio_advance_ms(uint32_t(std::min<uint64_t>(ms, 60000)));
+    audioNanoseconds_ += ms * NanosecondsPerMillisecond;
+    prg32_kit_audio_advance_ms(uint32_t(std::min<uint64_t>(ms, MaximumAdvanceMilliseconds)));
 }
 
 std::vector<int16_t> FirmwareAudio::take() {

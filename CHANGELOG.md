@@ -4,6 +4,32 @@ All notable changes to PRG32-QT will be documented here. The project follows Sem
 
 ## [Unreleased]
 
+- Crackling sound on slow devices fixed (Pompeii on an iPhone 12, whose frames take 40 to 50 ms). The app now keeps
+  the firmware audio engine 120 ms ahead of a wall clock (`FirmwareAudio::advanceTo()`), as the console's audio
+  task mixes on its own clock, instead of rendering only 33 ms per finished frame. The audio device buffer grows
+  from 2048 frames to 250 ms, and the device is given only queued sound while the engine streams, because Qt
+  refills it from the GUI thread that a heavy frame blocks. On the iPhone, Pompeii went from about 0.75 s of
+  silence in its first 7 s (and gaps every few seconds) to no underrun and no drop in 50 s. The headless runner
+  is unchanged and stays deterministic.
+- `/api/runtime` reports `diag.frame_us`, `diag.fps` and an `audio_output` object with the output queue,
+  drop and underrun counters.
+
+- PRG32 ABI 1.17 (hash `0xfe1f7da3`, 182 entries; PRG32 `development` `398299d`, PR #60). Index 181 is
+  `prg32_debug(const char *format, ...)`, a `core` entry without a feature bit: the host formats the line like C
+  `printf()` from the RV32 ILP32 variadic arguments, cuts a line over 255 bytes to 252 bytes and `...` as the
+  firmware does, ignores `prg32_debug(NULL)`, and writes `prg32_cartridge_debug: <line>` to standard error
+  (`prg32qt-headless`) or to Qt's message log (the app). ABI 1.16 cartridges (`0x61cd4735`) stay accepted, and
+  `cart_abi_minor` becomes 17 with an unchanged feature mask. `Runtime::setDebugLineCallback()` receives the lines.
+- `PRG32_SDK_REVISION` moves to `398299d`; the firmware audio engine is unchanged since `d57c705`.
+- New CTest `prg32qt_debug_probe` runs `tests/fixtures/DebugProbe.prg32`, PRG32's own `prg32_debug()` probe built at
+  that revision, and requires the lines the firmware printed on QEMU.
+
+- `PRG32_SDK_REVISION` moves to `development` `d57c705` (Bluetooth removed, the asynchronous display flush and the
+  free-heap targets are firmware-only and change nothing here). The firmware audio engine of that revision performs
+  the MOD effect EFx, which inverts a sample's loop bytes in a RAM copy (PRG32 Phase D increment 19), so the feature
+  bit `PRG32_FEATURE_AUDIO_MOD_INVERT_LOOP` (`1 << 22`) is provided with the engine. ABI 1.16 and its hash are
+  unchanged; `cart_abi_features` becomes `0x6fffdd` with the firmware audio engine.
+
 - The per-call instruction budget is now 100 million for `init`, `update` and `draw` (was 20 million for `init`
   and 10 million for `update` and `draw`), named `Runtime::InitInstructionBudget` and
   `Runtime::CallInstructionBudget`. Pompeii 2.2.0 retires up to 9.6 million instructions in one update plus draw

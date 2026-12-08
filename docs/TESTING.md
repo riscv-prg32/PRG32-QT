@@ -2,6 +2,63 @@
 
 PRG32-QT uses layered validation.
 
+## Pre-merge macOS check of `development` at `031fefb` (2026-12-07)
+
+The tree to merge into `main`: ABI 1.17 `prg32_debug()`, MOD EFx and the audio wall clock, pinned to SDK `398299d`.
+Apple M4 Max, macOS 26.6.2, Homebrew Qt 6.12.1, fresh build directories.
+
+- `clang-format` 23.1.7 dry run on the changed sources and `scripts/check-docs.py`: pass.
+- Portable core, Release (`-DPRG32QT_BUILD_APP=OFF`): CTest 5 of 5, `prg32qt_debug_probe` included; the Store
+  parser unit tests: 9 of 9.
+- `scripts/build-macos.sh` with `QT_ROOT=/opt/homebrew`: CTest 9 of 9 run, 8 passed, `prg32qt_multiplayer` skipped
+  (no server named). The Qt 6.8.3 kit in `~/Qt` still fails to link on macOS 26 (AGL).
+- Whole Store, 900 frames, media verification and input sweep, Release headless runner: Accurate and Unlimited both
+  `catalog=39 passed=37 skipped_nonportable=2 failed=0` (`space_invaders`, `terraforge`). Every Accurate row matches
+  the ABI 1.17 record; Unlimited differs in the hash and event counts of eight cartridges, as its pacing follows the
+  host.
+- App (unoptimized build) on the MacBook Pro Speakers, loaded through `/api/games`: `DebugProbe.prg32` printed the
+  same five `prg32_cartridge_debug:` lines as `prg32qt-headless`, the long one cut to 255 bytes ending `...`, and
+  `/api/runtime` reported `cart_abi_minor` 17. Pompeii 2.2.1 at 7 FPS (130 ms frames) for 30 s: no underrun, no
+  dropped frame, queue steady at 3,700 to 4,000 frames, and 10.33 to 10.37 s of device time per 10.3 to 10.4 s
+  sample. No listening check.
+- Not built here: Windows, Linux Qt app, Raspberry Pi OS, Android, Android TV, iOS and Apple TV; CI builds them.
+
+## Audio on a wall clock: Pompeii on the iPhone (2026-12-07)
+
+Pompeii crackled on an iPhone 12 Pro Max: its frames take 40 to 50 ms there, the engine rendered 33 ms per frame,
+and Qt refilled a 43 ms device buffer from the blocked GUI thread. The app now keeps the engine 120 ms ahead of a
+wall clock and uses a 250 ms device buffer. Details and counters:
+[evidence/ios-audio-clock-2026-12-07](evidence/ios-audio-clock-2026-12-07/checks.md).
+
+- iPhone, Pompeii title screen: underruns went from 36,446 device frames in 7 s to none in 54 s, with no drop.
+- macOS app (unoptimized build, 7 FPS on Pompeii): continuous after a 4,096-frame underrun at start.
+- Core CTest 5 of 5 (new `testFirmwareAudioAdvanceTo`), macOS app CTest 8 of 9 passed with multiplayer skipped,
+  iOS signed Release built; Store Accurate `catalog=39 passed=37 skipped_nonportable=2 failed=0`, identical rows.
+- Listening check: on the iPhone's built-in speaker the user reported Pompeii clean with the final build (hiss and
+  cracks before).
+- No other platform was built.
+
+## ABI 1.17, `prg32_debug()` (2026-12-07)
+
+The runtime installs the ABI 1.17 table of PRG32 `development` `398299d` (182 entries, hash `0xfe1f7da3`, ABI 1.16
+compatible) and formats `prg32_debug()` (#181) in `DebugFormat`. Apple M4 Max, macOS 26. Details and records:
+[evidence/abi-1.17-debug-2026-12-07](evidence/abi-1.17-debug-2026-12-07/checks.md).
+
+- `testAbi117Table` and `testDebugFormat` in `prg32qt_core`; the new CTest `prg32qt_debug_probe` runs PRG32's own
+  probe cartridge (`tests/fixtures/DebugProbe.prg32`, built with the SDK at `398299d`) and requires the lines the
+  firmware printed on QEMU, including the 255-byte cut.
+- macOS app with Homebrew Qt 6: CTest 9 of 9 run, 8 passed, multiplayer skipped (no server named). The app printed
+  the probe's lines to Qt's message log and reported minor 17 and hash `0xfe1f7da3` in `/api/runtime`.
+- Linux core (Ubuntu 24.04 arm64 container, GCC 13.3, `-Wall -Wextra`): CTest 5 of 5.
+- iPhone 12 Pro Max, signed Release (team `B57UXM7RWR`): the probe ran at 30 FPS and its `prg32_debug()` lines
+  reached the `devicectl --console` output unchanged (255-byte cut included); `/api/runtime` reported minor 17 and
+  hash `0xfe1f7da3`; Pompeii 2.2.1 (ABI 1.16) loaded and ran at 30 FPS.
+- `clang-format` 18.1.3 and 23.1.7 dry runs and `scripts/check-docs.py` pass.
+- Whole Store, 900 frames, media verification and input sweep: Accurate and Unlimited both
+  `catalog=39 passed=37 skipped_nonportable=2 failed=0`; the Accurate counts of every cartridge also in the previous
+  run are unchanged. No listening check.
+- Not built here: Windows, Linux Qt app, Raspberry Pi OS, Android, Android TV and Apple TV (no kits); CI builds them.
+
 ## Per-call instruction budget raised to 100 million (2026-12-07)
 
 `Runtime::InitInstructionBudget` and `Runtime::CallInstructionBudget` replace the literal 20 and 10 million budgets
@@ -101,6 +158,19 @@ after the last change to that file. It needs `read_key` and has hash `0x61cd4735
 - Not run here: Windows, Linux, Raspberry Pi OS, Android, Android TV and Apple TV (no kits installed; CI builds
   them), and the iOS simulator. No game controller was connected, so the cancel rule was checked for controllers
   only in the core tests. Nobody checked audio by ear.
+## SDK `development` (`d57c705`, ABI 1.16) alignment (2026-12-07)
+
+Against PRG32 SDK `development` `d57c705` (Bluetooth removed; MOD effect EFx in the firmware audio engine, feature
+`1 << 22`, so `cart_abi_features` is `0x6fffdd`). Apple M4 Max, macOS 26, Homebrew Qt 6, Release.
+
+- Portable core fetched through `PRG32_SDK_REVISION` (`-DPRG32QT_BUILD_APP=OFF`): CTest 4 of 4.
+- Desktop app and tests: CTest 8 of 8 (`prg32qt_multiplayer` skipped its network part without a URL).
+- Whole Store, 900 frames: `catalog=38 passed=36 skipped_nonportable=2 failed=0` (the two legacy cartridges
+  `space_invaders` and `terraforge`).
+- `scripts/store-multiplayer.py` with local-network discovery against a local PRG32 multiplayer server: `passed=8
+  failed=0`; the five-target room (QEMU, ESP32-C6, ESP32-P4, PRG32-Qt, PRG32-iOS) is recorded in PRG32's
+  `evidence/platform-alignment-2026-12-07/`.
+
 ## SDK `development` (`41769e3`, ABI 1.16) alignment (2026-12-06)
 
 Measured on the `iphone-multiplayer-check` branch before it was merged with the Phase E work above; that build

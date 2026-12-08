@@ -454,6 +454,53 @@ void Runtime::stop() {
         audio_->shutdown();
     }
 }
+void Runtime::debugCall() {
+    // RISC-V ILP32: the format is in a0 (x10); variadic words follow in a1-a7 (x11-x17) and then at the
+    // caller's stack pointer (x2), one 32-bit word per slot. prg32_debug(NULL) prints nothing.
+    constexpr unsigned ArgumentRegister0 = 10;
+    constexpr uint32_t RegisterSlots = 8;
+    constexpr unsigned StackPointer = 2;
+    constexpr uint32_t WordBytes = 4;
+    constexpr size_t FormatReadLimit = 4096;
+    const uint32_t format = cpu_.reg(ArgumentRegister0);
+    if (!format)
+        return;
+    const uint32_t stack = cpu_.reg(StackPointer);
+    GuestVarArgs args;
+    args.word = [&](uint32_t slot) -> uint32_t {
+        if (slot < RegisterSlots)
+            return cpu_.reg(ArgumentRegister0 + slot);
+        bool ok = true;
+        const uint32_t value = cpu_.load32(stack + (slot - RegisterSlots) * WordBytes, ok);
+        return ok ? value : 0;
+    };
+    args.text = [&](uint32_t address, size_t limit) { return guestString(address, limit); };
+    args.bytes = [&](uint32_t address, size_t length) {
+        std::string bytes;
+        for (size_t index = 0; index < length; ++index) {
+            bool ok = true;
+            const uint8_t byte = cpu_.load8(address + uint32_t(index), ok);
+            if (!ok)
+                return std::string();
+            bytes.push_back(char(byte));
+        }
+        return bytes;
+    };
+    args.store = [&](uint32_t address, uint64_t value, uint32_t width) {
+        // Little-endian, as every RISC-V guest store; an out-of-range byte is skipped.
+        for (uint32_t index = 0; index < width; ++index) {
+            bool ok = true;
+            cpu_.store8(address + index, uint8_t(value >> (8 * index)), ok);
+        }
+    };
+    const std::string line = formatDebugLine(guestString(format, FormatReadLimit), args);
+    if (debugLine_) {
+        debugLine_(line);
+        return;
+    }
+    std::fprintf(stderr, "%s: %s\n", DebugLineTag, line.c_str());
+    std::fflush(stderr);
+}
 std::string Runtime::guestString(uint32_t p, size_t max) const {
     std::string s;
     bool ok;
@@ -1702,11 +1749,15 @@ void Runtime::hostCallCore(uint32_t i) {
         }
         ret(0);
         break;
+    case 181:
+        // ABI #181 prg32_debug(const char *format, ...) (ABI 1.17, `core`): returns void.
+        debugCall();
+        break;
     default:
         ret(uint32_t(-1));
         break;
     }
-    // All synthetic ABI #0-#180 operations consume deterministic local ESP32-C6 profile time.
+    // All synthetic ABI #0-#181 operations consume deterministic local ESP32-C6 profile time.
     cpu_.chargeAbi(i, timingArguments);
 }
 } // namespace prg32

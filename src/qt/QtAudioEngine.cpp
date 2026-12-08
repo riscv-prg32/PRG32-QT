@@ -6,6 +6,10 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+namespace {
+/** Sample rate of the firmware engine's PCM (prg32::FirmwareAudio::SampleRate). */
+constexpr double FirmwarePcmRate = 22050.0;
+} // namespace
 QtAudioEngine::QtAudioEngine(QObject* p) : QIODevice(p) {
     channelVolumes_.fill(1.f);
     channelPans_.fill(0.f);
@@ -26,7 +30,11 @@ void QtAudioEngine::ensureStarted() {
         f = dev.preferredFormat();
     format_ = f;
     sink_ = std::make_unique<QAudioSink>(dev, format_);
-    sink_->setBufferSize(std::max(4096, format_.bytesForFrames(2048)));
+    // Qt fills the device's buffer from this (the GUI) thread, which a heavy cartridge frame holds for up to
+    // 49 ms (Pompeii on an iPhone 12). A 250 ms buffer rides out such a frame where 2048 frames (43 ms at
+    // 48 kHz) ran dry and the device played silence.
+    constexpr qint64 DeviceBufferMicroseconds = 250000;
+    sink_->setBufferSize(std::max(4096, format_.bytesForDuration(DeviceBufferMicroseconds)));
     sink_->start(this);
 }
 void QtAudioEngine::configure(int) {
@@ -279,7 +287,7 @@ void QtAudioEngine::pushFirmwarePcm(const std::vector<int16_t>& stereo) {
     QMutexLocker lock(&mutex_);
     firmwareStreaming_ = true;
     firmwarePcm_.insert(firmwarePcm_.end(), stereo.begin(), stereo.end());
-    constexpr size_t limit = 22050; // half a second of stereo frames (two values each)
+    constexpr size_t limit = 22050; // one second of stereo frames (two values each)
     if (firmwarePcm_.size() > limit * 2) {
         const size_t excess = firmwarePcm_.size() - limit * 2;
         firmwareDroppedFrames_ += qint64(excess / 2);
@@ -290,7 +298,7 @@ void QtAudioEngine::mixFirmwarePcm(float* left, float* right, int frames) {
     // The firmware engine's frames, stepped through at 22050 Hz (linear between samples). Each
     // queue frame is two int16 values, so reading a pair of frames needs four queued values.
     QMutexLocker lock(&mutex_);
-    const double step = 22050.0 / std::max(1, format_.sampleRate());
+    const double step = FirmwarePcmRate / std::max(1, format_.sampleRate());
     int served = 0;
     for (; served < frames && firmwarePcm_.size() >= 4; ++served) {
         const double fraction = firmwarePosition_;
@@ -316,6 +324,20 @@ qint64 QtAudioEngine::readData(char* data, qint64 maxlen) {
     int frames = int(maxlen / format_.bytesPerFrame());
     if (frames <= 0)
         return 0;
+    {
+        // While the firmware engine streams, hand the device only the frames its queue can fill: the device
+        // buffer then holds the queued sound itself instead of silence padded after it. An empty queue still
+        // gets a full request of silence (counted as an underrun), so the device never stalls.
+        QMutexLocker lock(&mutex_);
+        if (firmwareStreaming_ && voices_.empty()) {
+            const double step = FirmwarePcmRate / std::max(1, format_.sampleRate());
+            // Interpolation reads a pair of queued frames, so the last queued frame cannot start one.
+            const double readable = double(firmwarePcm_.size() / 2) - 1.0 - firmwarePosition_;
+            const int servable = readable > 0 ? int(readable / step) : 0;
+            if (servable > 0)
+                frames = std::min(frames, servable);
+        }
+    }
     std::vector<float> L(frames), R(frames);
     render(L.data(), R.data(), frames);
     mixFirmwarePcm(L.data(), R.data(), frames);
