@@ -8,8 +8,10 @@ PRG32-QT uses layered validation.
 The ABI table, hash and compatible hashes already matched; the audio engine is byte-identical. Apple Silicon macOS,
 Homebrew Qt, fresh build directories: core CTest 5 of 5 with the SDK fetched at `b5a0cfe`; `scripts/build-macos.sh`
 CTest 9 run, 8 passed, `prg32qt_multiplayer` skipped; whole Store, 900 frames, Accurate:
-`catalog=38 passed=36 skipped_nonportable=2 failed=0`. A build tree configured before the bump keeps its cached
-`PRG32_SDK_REVISION`; run `cmake -U PRG32_SDK_REVISION` on it or use a fresh directory. Evidence:
+`catalog=38 passed=36 skipped_nonportable=2 failed=0`. The platform build scripts now configure with
+`-U PRG32_SDK_REVISION`: rerunning `scripts/build-macos.sh` on an existing `build-macos/` that cached `5d2e650`
+fetched `b5a0cfe` and passed CTest 8 of 9 (multiplayer skipped); `-U` followed by `-DPRG32_SDK_REVISION=398299d`
+kept the explicit value. Evidence:
 `docs/evidence/sdk-pin-b5a0cfe-2026-12-10/`.
 
 ## Pre-merge macOS check of `development` at `031fefb` (2026-12-07)
