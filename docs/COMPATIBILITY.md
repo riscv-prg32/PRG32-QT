@@ -21,7 +21,7 @@ PRG32-QT targets portable ABI-table PRG32 cartridges and follows the public PRG3
   audio-plus, tilemap, platformer, sprites, saves (`1 << 9`), read_key (`1 << 19`), and save_min_interval
   (`1 << 21`, no new table entry). With the firmware audio
   engine (`PRG32QT_FIRMWARE_AUDIO`, the default) also audio_pcm16 to audio_handles (`1 << 10` to `1 << 18`): calls
-  #151 to #178 run on the engine of PRG32 SDK `development` at `PRG32_SDK_REVISION` (`398299d`). read_mouse (#180) is installed so the
+  #151 to #178 run on the engine of PRG32 SDK `main` at `PRG32_SDK_REVISION` (`b5a0cfe`, ABI 1.18). read_mouse (#180) is installed so the
   table has the ABI 1.18 layout, but its feature bit is not set: a cartridge that requires it is refused at load,
   and a call returns a zeroed record and 0 (no mouse). Without the firmware audio engine, #151 to #178 are
   installed the same way: 0 for counts and the clock, `0xffffffff` from `prg32_audio_mod_position()`, and `-1`

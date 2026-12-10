@@ -2,6 +2,16 @@
 
 PRG32-QT uses layered validation.
 
+## PRG32 SDK pin at firmware HEAD `b5a0cfe` (2026-12-10)
+
+`PRG32_SDK_REVISION` moves from `398299d` to PRG32 `main` `b5a0cfe` (ABI 1.18; later commits touch only `evidence/`).
+The ABI table, hash and compatible hashes already matched; the audio engine is byte-identical. Apple Silicon macOS,
+Homebrew Qt, fresh build directories: core CTest 5 of 5 with the SDK fetched at `b5a0cfe`; `scripts/build-macos.sh`
+CTest 9 run, 8 passed, `prg32qt_multiplayer` skipped; whole Store, 900 frames, Accurate:
+`catalog=38 passed=36 skipped_nonportable=2 failed=0`. A build tree configured before the bump keeps its cached
+`PRG32_SDK_REVISION`; run `cmake -U PRG32_SDK_REVISION` on it or use a fresh directory. Evidence:
+`docs/evidence/sdk-pin-b5a0cfe-2026-12-10/`.
+
 ## Pre-merge macOS check of `development` at `031fefb` (2026-12-07)
 
 The tree to merge into `main`: ABI 1.17 `prg32_debug()`, MOD EFx and the audio wall clock, pinned to SDK `398299d`.

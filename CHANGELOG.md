@@ -10,6 +10,9 @@ All notable changes to PRG32-QT will be documented here. The project follows Sem
   them; the build without it (`PRG32QT_FIRMWARE_AUDIO=OFF`) no longer plays a tone or PCM or pulses the LED for
   them. ABI 1.17 cartridges (`0xfe1f7da3`) stay accepted, and `cart_abi_minor` becomes 18 with an unchanged feature
   mask. New CTest case `testRetiredBuzzerSilent`.
+- `PRG32_SDK_REVISION` moves to PRG32 `main` `b5a0cfe` (ABI 1.18, PR #61 merge `e763b3d`), so the fetched SDK is
+  the firmware revision whose ABI table the runtime installs. The firmware audio engine (`components/prg32_audio`)
+  is byte-identical to `398299d`; behavior is unchanged.
 
 - Crackling sound on slow devices fixed (Pompeii on an iPhone 12, whose frames take 40 to 50 ms). The app now keeps
   the firmware audio engine 120 ms ahead of a wall clock (`FirmwareAudio::advanceTo()`), as the console's audio
