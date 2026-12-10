@@ -116,7 +116,7 @@ void FirmwareAudio::after(uint32_t index) {
     auto u8 = [](uint32_t v) { return uint8_t(v); };
     auto i8 = [](uint32_t v) { return int8_t(uint8_t(v)); };
     switch (index) {
-    case 5: // prg32_buzzer_tone, prg32_buzzer_play_notes, prg32_buzzer_sample_u8: obsolete, silent
+    case 5: // prg32_buzzer_tone, prg32_buzzer_play_notes, prg32_buzzer_sample_u8: retired by ABI 1.18, silent
     case 7:
     case 8:
         ++buzzerCalls_;

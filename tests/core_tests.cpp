@@ -527,11 +527,11 @@ static void testFirmwareAudioExtendedCalls() {
     assert(guestWord(runtime, Results + 16) == 0xffffffffu);
 }
 #endif
-// ABI 1.17 table: the hashes of prg32_abi_hash.h, the provided features, and the input rules of Phase E.
-static void testAbi117Table() {
-    static_assert(Runtime::CurrentAbiHash == 0xfe1f7da3u);
+// ABI 1.18 table: the hashes of prg32_abi_hash.h, the provided features, and the input rules of Phase E.
+static void testAbi118Table() {
+    static_assert(Runtime::CurrentAbiHash == 0x09996dc8u);
     static_assert(Runtime::AbiFunctionCount == 182u);
-    static_assert(Runtime::AbiMinorVersion == 17u);
+    static_assert(Runtime::AbiMinorVersion == 18u);
     static_assert(Runtime::AbiDebugCall == 181u);
     static_assert((Runtime::ProvidedFeatures & Runtime::FeatureSaves) == (1u << 9));
     // PRG32_FEATURE_SAVE_MIN_INTERVAL: a feature bit without a table entry of its own.
@@ -564,7 +564,8 @@ static void testAbi117Table() {
                                 0xe9738f6cu,
                                 0x202d7587u,
                                 0x61cd4735u,
-                                0xfe1f7da3u})
+                                0xfe1f7da3u,
+                                0x09996dc8u})
         assert(Runtime::abiHashCompatible(hash));
     assert(!Runtime::abiHashCompatible(0));
     constexpr uint32_t Left = 1u << 0, Right = 1u << 1, Up = 1u << 2, Down = 1u << 3, A = 1u << 4;
@@ -618,6 +619,65 @@ struct FakeGuest {
     }
 };
 // prg32_debug() (#181, ABI 1.17): printf conversions over ILP32 variadic slots, the 255-byte cut, NULL.
+/** Counts every sound request a cartridge's ABI call reaches the host with. */
+class CountingAudioSink final : public AudioSink {
+  public:
+    int requests = 0;
+    void configure(int) override {
+    }
+    void shutdown() override {
+    }
+    void tone(double, int, uint8_t) override {
+        ++requests;
+    }
+    void noteOn(int, int, uint8_t, int8_t) override {
+        ++requests;
+    }
+    void synthNoteOn(int, int, uint8_t, int8_t, SynthParameters) override {
+        ++requests;
+    }
+    void noteOff(int) override {
+    }
+    void playPCM(int, const std::vector<float>&, double, double, uint8_t, int8_t, int, int) override {
+        ++requests;
+    }
+    void stop(int) override {
+    }
+    void stopAll() override {
+    }
+    void setMasterVolume(uint8_t) override {
+    }
+    void setChannelVolume(int, uint8_t) override {
+    }
+    void setChannelPan(int, int8_t) override {
+    }
+};
+// ABI 1.18 retired the buzzer: #5 prg32_buzzer_tone, #7 prg32_buzzer_play_notes and #8 prg32_buzzer_sample_u8
+// point at the firmware's prg32_abi_retired_silent, so a cartridge built before 1.18 that calls them runs on
+// with no sound and no delay.
+static void testRetiredBuzzerSilent() {
+    constexpr uint32_t Notes =
+        TestLoadAddress + 0x900u; // two prg32_note_t records (hz, ms) as ABI 1.17 had them
+    constexpr uint32_t ToneHz = 440u;
+    constexpr uint32_t ToneMs = 100u;
+    constexpr uint32_t ToneDuty = 512u;
+    constexpr uint32_t NoteCount = 2u;
+    constexpr uint32_t SampleRate = 8000u;
+    CountingAudioSink sink;
+    Runtime runtime;
+    runtime.setAudioSink(&sink);
+    runTestCartridge(
+        runtime,
+        [](TestCode&) {},
+        [&](TestCode& c) {
+            c.call(5, {ToneHz, ToneMs, ToneDuty});
+            c.call(7, {Notes, NoteCount});
+            c.call(8, {Notes, NoteCount, SampleRate});
+        });
+    std::string e;
+    assert(runtime.frame(0, e));
+    assert(sink.requests == 0);
+}
 static void testDebugFormat() {
     {
         FakeGuest guest;
@@ -1081,7 +1141,8 @@ int main() {
     testAbi18Calls();
     testAnalogStick();
     testAbiHashZeroRefused();
-    testAbi117Table();
+    testAbi118Table();
+    testRetiredBuzzerSilent();
     testDebugFormat();
     testReadKey();
     // prg32_input_type_char(): printable ASCII and the five control keys type; anything else does not.
@@ -1121,7 +1182,7 @@ int main() {
     static_assert(prg32qt::input::L == 512);
     static_assert(prg32qt::input::R == 1024);
     static_assert(Runtime::AbiFunctionCount == 182);
-    static_assert(Runtime::AbiMinorVersion == 17);
+    static_assert(Runtime::AbiMinorVersion == 18);
     static_assert((Runtime::ProvidedFeatures & Runtime::FeatureMultiplayer) != 0);
     static_assert(sizeof(MultiplayerPeer) == 24);
     InputState input;

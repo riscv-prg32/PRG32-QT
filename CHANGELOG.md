@@ -4,6 +4,13 @@ All notable changes to PRG32-QT will be documented here. The project follows Sem
 
 ## [Unreleased]
 
+- PRG32 ABI 1.18 (hash `0x09996dc8`, 182 entries; riscv-prg32/PRG32#61). The buzzer calls #5
+  `prg32_buzzer_tone`, #7 `prg32_buzzer_play_notes` and #8 `prg32_buzzer_sample_u8` are retired: their slots stay,
+  and like the firmware's `prg32_abi_retired_silent` they do nothing. The firmware audio engine already ignored
+  them; the build without it (`PRG32QT_FIRMWARE_AUDIO=OFF`) no longer plays a tone or PCM or pulses the LED for
+  them. ABI 1.17 cartridges (`0xfe1f7da3`) stay accepted, and `cart_abi_minor` becomes 18 with an unchanged feature
+  mask. New CTest case `testRetiredBuzzerSilent`.
+
 - Crackling sound on slow devices fixed (Pompeii on an iPhone 12, whose frames take 40 to 50 ms). The app now keeps
   the firmware audio engine 120 ms ahead of a wall clock (`FirmwareAudio::advanceTo()`), as the console's audio
   task mixes on its own clock, instead of rendering only 33 ms per finished frame. The audio device buffer grows

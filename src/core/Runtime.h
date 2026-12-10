@@ -19,7 +19,7 @@
 #include <vector>
 namespace prg32 {
 /**
- * Owns one cartridge execution session and installs all 182 entries of the PRG32 ABI 1.17 table.
+ * Owns one cartridge execution session and installs all 182 entries of the PRG32 ABI 1.18 table.
  * Entries whose features are not in ProvidedFeatures return a neutral value (see hostCallCore()).
  */
 class Runtime {
@@ -41,13 +41,15 @@ class Runtime {
         std::string game, player;
         uint32_t score;
     };
-    /** Hash of the installed table: PRG32_ABI_HASH of firmware ABI 1.17 (prg32_abi_hash.h). */
-    static constexpr uint32_t CurrentAbiHash = 0xfe1f7da3u;
+    /** Hash of the installed table: PRG32_ABI_HASH of firmware ABI 1.18 (prg32_abi_hash.h). */
+    static constexpr uint32_t CurrentAbiHash = 0x09996dc8u;
     /**
-     * Hashes of earlier tables that are unchanged prefixes of this one, in PRG32_ABI_COMPAT_HASH_0..12
-     * order: 1.5 (133 entries), 1.6, 1.6 and 1.7 as void records, 1.8 (0x71b93e23), then 1.9 to 1.16.
+     * Hashes of earlier tables the firmware still accepts, in PRG32_ABI_COMPAT_HASH_0..13 order: 1.5
+     * (133 entries), 1.6, 1.6 and 1.7 as void records, 1.8 (0x71b93e23), then 1.9 to 1.17. Each is an
+     * unchanged prefix of this table, except that ABI 1.18 retired the buzzer slots #5, #7 and #8, which
+     * now do nothing for every cartridge.
      */
-    static constexpr std::array<uint32_t, 13> CompatibleAbiHashes = {0x006427c2u,
+    static constexpr std::array<uint32_t, 14> CompatibleAbiHashes = {0x006427c2u,
                                                                      0x6be6e8d0u,
                                                                      0x260f6136u,
                                                                      0xb3845925u,
@@ -59,7 +61,8 @@ class Runtime {
                                                                      0x22f1daaeu,
                                                                      0xe9738f6cu,
                                                                      0x202d7587u,
-                                                                     0x61cd4735u};
+                                                                     0x61cd4735u,
+                                                                     0xfe1f7da3u};
     static constexpr uint32_t HostBase = 0xf0000000u;
     /**
      * Instructions one guest call (init, update or draw) may retire before the runtime reports a hung
@@ -71,10 +74,10 @@ class Runtime {
     static constexpr uint64_t CallInstructionBudget = 100'000'000u;
     /** Budget for the cartridge's init call; the same hang detector as CallInstructionBudget. */
     static constexpr uint64_t InitInstructionBudget = 100'000'000u;
-    /** Entries in the installed ABI table: the count of prg32/abi/prg32_abi.json in firmware ABI 1.17. */
+    /** Entries in the installed ABI table: the count of prg32/abi/prg32_abi.json in firmware ABI 1.18. */
     static constexpr uint32_t AbiFunctionCount = 182u;
     /** Minor version of the installed ABI table. */
-    static constexpr uint16_t AbiMinorVersion = 17u;
+    static constexpr uint16_t AbiMinorVersion = 18u;
     /**
      * PRG32_ABI_FN_PRG32_DEBUG: prg32_debug(const char *format, ...), appended by ABI 1.17. It is a `core`
      * entry, so no feature bit announces it.
@@ -116,7 +119,7 @@ class Runtime {
         FeatureAudioLongSamples | FeatureAudioModExtended | FeatureAudioMix | FeatureAudioHandles |
         FeatureAudioModInvertLoop;
     /**
-     * Features this host implements. prg32_read_mouse() #180 is installed so the table matches ABI 1.17,
+     * Features this host implements. prg32_read_mouse() #180 is installed so the table matches ABI 1.18,
      * but its feature bit is not set: no host mouse is mapped. The audio entries #151-#178 are provided
      * only with the firmware audio engine; otherwise a cartridge that requires them is refused at load.
      */

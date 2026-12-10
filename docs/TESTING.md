@@ -38,6 +38,15 @@ wall clock and uses a 250 ms device buffer. Details and counters:
   cracks before).
 - No other platform was built.
 
+## ABI 1.18, buzzer calls retired (2026-12-10)
+
+The runtime installs the ABI 1.18 table of riscv-prg32/PRG32#61 `b9fea29` (182 entries, hash `0x09996dc8`, ABI 1.17
+`0xfe1f7da3` compatible) and makes the retired buzzer calls #5, #7 and #8 do nothing. `testAbi118Table` checks the
+table and `testRetiredBuzzerSilent` that the three calls reach no audio sink. Core CTest 5 of 5 with the firmware audio
+engine ON and OFF, macOS app CTest 8 of 9 (multiplayer skipped), whole Store Accurate and Unlimited `catalog=38
+passed=36 skipped_nonportable=2 failed=0`; four Store titles that still call the buzzer report fewer audit audio
+events. Details: [evidence/abi-1.18-retire-buzzer-2026-12-10](evidence/abi-1.18-retire-buzzer-2026-12-10/checks.md).
+
 ## ABI 1.17, `prg32_debug()` (2026-12-07)
 
 The runtime installs the ABI 1.17 table of PRG32 `development` `398299d` (182 entries, hash `0xfe1f7da3`, ABI 1.16

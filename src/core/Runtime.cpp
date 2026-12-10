@@ -1074,34 +1074,16 @@ void Runtime::hostCallCore(uint32_t i) {
         // the multiplayer API. Every other value reads the local buttons, C, D, L and R included.
         ret(a(0) == 2 ? 0 : input_ & InputButtonsMask);
         break;
-    case 5: {
-        // ABI #5 tone(frequency_hz, duration_ms, amplitude_10bit).
-        uint8_t v = uint8_t(std::min<uint32_t>(255, a(2) * 255 / 1023));
-        if (audio_)
-            audio_->tone(a(0), int(a(1)), v);
-        pulseLED(a(0) % 128, v);
+    case 5:
+    case 7:
+    case 8:
+        // ABI #5 prg32_buzzer_tone, #7 prg32_buzzer_play_notes and #8 prg32_buzzer_sample_u8 were retired by
+        // ABI 1.18: the firmware points the three slots at prg32_abi_retired_silent, which returns at once
+        // with no sound, no delay and no LED pulse. Cartridges built for ABI 1.17 or earlier still call them.
         break;
-    }
     case 6:
         noteOn(a(0), a(1), a(2), uint8_t(a(3)), 0);
         break;
-    case 7: {
-        for (uint32_t n = 0; n < a(1); n++) {
-            auto hz = cpu_.load16(a(0) + n * 4, ok), ms = cpu_.load16(a(0) + n * 4 + 2, ok);
-            if (audio_)
-                audio_->tone(hz, ms, 180);
-        }
-        break;
-    }
-    case 8: {
-        std::vector<float> p(a(1));
-        for (uint32_t n = 0; n < a(1); n++)
-            p[n] = (float(cpu_.load8(a(0) + n, ok)) - 128) / 128;
-        if (audio_)
-            audio_->playPCM(0, p, a(2), 1, 255, 0, -1, -1);
-        pulseLED();
-        break;
-    }
     case 9:
         if (audio_)
             audio_->configure(2);
