@@ -2,6 +2,20 @@
 
 PRG32-QT uses layered validation.
 
+## `build-macos.sh` prefers Homebrew Qt (2026-12-11)
+
+On `main` at `32d0d05`, a plain `scripts/build-macos.sh` picked the Qt 6.8.3 kit in `~/Qt` and failed to link
+`prg32qt_audio_device_check` (`ld: framework 'AGL' not found`, Xcode 27.2 SDK). The script now tries `QT_ROOT`, then a
+kit named by the environment, then Homebrew Qt, then `~/Qt/6.8.3/macos`. Apple M4 Max, macOS 26.6.2, Xcode 27.2, Homebrew Qt 6.12.1,
+with `QT_ROOT`, `CMAKE_PREFIX_PATH`, `Qt6_DIR` and `QT_ROOT_DIR` unset:
+
+- Fresh build directory: the script reported Homebrew Qt (`Qt6_DIR=/opt/homebrew/lib/cmake/Qt6`), no compiler
+  warnings, CTest 9 run, 8 passed, `prg32qt_multiplayer` skipped (no server named).
+- The existing `build-macos/`: same kit and the same CTest result.
+- `QT_ROOT=/opt/homebrew` and `Qt6_DIR=/opt/homebrew/lib/cmake/Qt6` each selected their own branch and passed the
+  same CTest run.
+- Not run here: the macOS and macOS-Intel CI jobs, which install Qt 6.8.3 and keep the environment branch.
+
 ## PRG32 SDK pin at firmware HEAD `b5a0cfe` (2026-12-10)
 
 `PRG32_SDK_REVISION` moves from `398299d` to PRG32 `main` `b5a0cfe` (ABI 1.18; later commits touch only `evidence/`).
