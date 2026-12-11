@@ -76,6 +76,12 @@ The project contains no x86 assumptions. RV32 cartridge code is interpreted by t
 ./scripts/build-macos.sh
 ```
 
+The script picks the Qt kit in this order and prints its choice: `QT_ROOT`; a kit the environment already exposes
+(`CMAKE_PREFIX_PATH`, `Qt6_DIR`, or the `QT_ROOT_DIR` that CI's `install-qt-action` exports); Homebrew Qt 6, found
+through `brew --prefix`; the Qt 6.8.3 binary kit in `$HOME/Qt/6.8.3/macos`; CMake's default search. The 6.8.3
+kit links Apple's AGL framework and fails to link with the Xcode 26 and later SDKs, so on macOS 26 use Homebrew Qt or set
+`QT_ROOT` to a newer kit.
+
 Apple GameController handles supported USB/Bluetooth controllers and hot-plug notifications. An IOKit HID
 fallback covers generic USB joysticks/gamepads that macOS exposes on Generic Desktop usage `Joystick` or
 `Game Pad` but does not surface through GameController. X/Y axes and hats map to movement, HID buttons 1/2 map
