@@ -4,6 +4,11 @@ All notable changes to PRG32-QT will be documented here. The project follows Sem
 
 ## [Unreleased]
 
+- `scripts/build-macos.sh` now looks for Homebrew Qt 6 (through `brew --prefix`) before the Qt 6.8.3 kit in
+  `$HOME/Qt`, which fails to link with the Xcode 26 and later SDKs (`framework 'AGL' not found`). `QT_ROOT` and a kit named
+  by the environment (`CMAKE_PREFIX_PATH`, `Qt6_DIR`, `QT_ROOT_DIR`) still come first, so CI is unchanged. The
+  script prints the kit it chose.
+
 - PRG32 ABI 1.18 (hash `0x09996dc8`, 182 entries; riscv-prg32/PRG32#61). The buzzer calls #5
   `prg32_buzzer_tone`, #7 `prg32_buzzer_play_notes` and #8 `prg32_buzzer_sample_u8` are retired: their slots stay,
   and like the firmware's `prg32_abi_retired_silent` they do nothing. The firmware audio engine already ignored
