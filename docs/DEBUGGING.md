@@ -92,7 +92,7 @@ breakpoints, disassembly HTML, and the requested memory bytes. Reads are limited
 
 ## Debug lines from a cartridge
 
-A cartridge built for ABI 1.17 can print a line with `prg32_debug(const char *format, ...)` (ABI #181), which takes
+A cartridge built for ABI 1.17 or later can print a line with `prg32_debug(const char *format, ...)` (ABI #181), which takes
 the C `printf()` conversions. The line needs neither debug mode nor the debugger:
 
 - `prg32qt-headless` writes `prg32_cartridge_debug: <line>` to standard error.

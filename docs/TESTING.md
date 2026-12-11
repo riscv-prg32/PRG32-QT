@@ -2,6 +2,18 @@
 
 PRG32-QT uses layered validation.
 
+## PRG32 SDK pin at firmware HEAD `b5a0cfe` (2026-12-10)
+
+`PRG32_SDK_REVISION` moves from `398299d` to PRG32 `main` `b5a0cfe` (ABI 1.18; later commits touch only `evidence/`).
+The ABI table, hash and compatible hashes already matched; the audio engine is byte-identical. Apple Silicon macOS,
+Homebrew Qt, fresh build directories: core CTest 5 of 5 with the SDK fetched at `b5a0cfe`; `scripts/build-macos.sh`
+CTest 9 run, 8 passed, `prg32qt_multiplayer` skipped; whole Store, 900 frames, Accurate:
+`catalog=38 passed=36 skipped_nonportable=2 failed=0`. The platform build scripts now configure with
+`-U PRG32_SDK_REVISION`: rerunning `scripts/build-macos.sh` on an existing `build-macos/` that cached `5d2e650`
+fetched `b5a0cfe` and passed CTest 8 of 9 (multiplayer skipped); `-U` followed by `-DPRG32_SDK_REVISION=398299d`
+kept the explicit value. Evidence:
+`docs/evidence/sdk-pin-b5a0cfe-2026-12-10/`.
+
 ## Pre-merge macOS check of `development` at `031fefb` (2026-12-07)
 
 The tree to merge into `main`: ABI 1.17 `prg32_debug()`, MOD EFx and the audio wall clock, pinned to SDK `398299d`.
@@ -37,6 +49,15 @@ wall clock and uses a 250 ms device buffer. Details and counters:
 - Listening check: on the iPhone's built-in speaker the user reported Pompeii clean with the final build (hiss and
   cracks before).
 - No other platform was built.
+
+## ABI 1.18, buzzer calls retired (2026-12-10)
+
+The runtime installs the ABI 1.18 table of riscv-prg32/PRG32#61 `b9fea29` (182 entries, hash `0x09996dc8`, ABI 1.17
+`0xfe1f7da3` compatible) and makes the retired buzzer calls #5, #7 and #8 do nothing. `testAbi118Table` checks the
+table and `testRetiredBuzzerSilent` that the three calls reach no audio sink. Core CTest 5 of 5 with the firmware audio
+engine ON and OFF, macOS app CTest 8 of 9 (multiplayer skipped), whole Store Accurate and Unlimited `catalog=38
+passed=36 skipped_nonportable=2 failed=0`; four Store titles that still call the buzzer report fewer audit audio
+events. Details: [evidence/abi-1.18-retire-buzzer-2026-12-10](evidence/abi-1.18-retire-buzzer-2026-12-10/checks.md).
 
 ## ABI 1.17, `prg32_debug()` (2026-12-07)
 

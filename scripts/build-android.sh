@@ -5,7 +5,8 @@ QT_HOST="${QT_HOST_PATH:-$HOME/Qt/6.8.3/macos}"
 ANDROID_SDK="${ANDROID_SDK_ROOT:-$HOME/Library/Android/sdk}"
 ANDROID_NDK="${ANDROID_NDK_ROOT:-$ANDROID_SDK/ndk/26.1.10909125}"
 
-"$QT/bin/qt-cmake" -S . -B build-android -G Ninja \
+# -U PRG32_SDK_REVISION drops a cached pin so a reused build tree fetches the SDK commit CMakeLists.txt names.
+"$QT/bin/qt-cmake" -S . -B build-android -G Ninja -U PRG32_SDK_REVISION \
   -DQT_HOST_PATH="$QT_HOST" \
   -DANDROID_SDK_ROOT="$ANDROID_SDK" \
   -DANDROID_NDK_ROOT="$ANDROID_NDK" \

@@ -9,7 +9,8 @@ Supported host targets are **Windows, Linux, Raspberry Pi OS/Raspbian, macOS, iO
 - PRG2 validation, CRC, ABI/import-model and feature checks.
 - RV32IMAC guest execution including compressed instructions, atomics and counters used by portable cartridges.
 - Three persistent performance profiles: Accurate ESP32-C6 timing by default, 30 FPS Optimal, and Unlimited.
-- PRG32 ABI 1.17 (`0xfe1f7da3`, 182 entries) plus the documented compatible hashes back to ABI 1.5. Cartridge
+- PRG32 ABI 1.18 (`0x09996dc8`, 182 entries; the buzzer calls #5, #7 and #8 retired and silent) plus the
+  documented compatible hashes back to ABI 1.5. Cartridge
   saves (ABI 1.9, kept per application in app data, one atomically replaced file per save, with the firmware's
   equal-write skip and 1000 ms minimum interval, `PRG32_SAVE_ERR_BUSY`), typed keys (`prg32_read_key()`, ABI 1.16), printf-style debug lines (`prg32_debug()`, ABI 1.17, to
   standard error or Qt's message log), and, through the

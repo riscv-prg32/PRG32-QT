@@ -6,7 +6,7 @@ The public PRG32 ABI is the compatibility baseline for this checklist. A feature
 |---|---|
 | PRG2 header, bounds, entry-point and CRC validation | `src/core/Cartridge.*` |
 | ABI-table portability/import validation | `Cartridge`, `Runtime` |
-| ABI 1.17 / 182 host calls / compatible hashes back to 1.5 | `Runtime` |
+| ABI 1.18 / 182 host calls / compatible hashes back to 1.5 | `Runtime` |
 | Save ABI 1.9 calls, `.prg32sav` containers, application identity | `SaveStore`, `Runtime`, `AppController` |
 | Typed keys, `prg32_read_key()` (ABI 1.16) | `Runtime`, TYPE in `IoProtocolServer` |
 | Cartridge debug lines, `prg32_debug()` (ABI 1.17) | `Runtime`, `DebugFormat`, `AppController` (Qt message log) |
@@ -21,7 +21,7 @@ The public PRG32 ABI is the compatibility baseline for this checklist. A feature
 | Sprite frames and animation helpers | `Runtime` |
 | Tile screen, dual playfields, scrolling, parallax, camera | `Runtime` |
 | Platform tile flags, collision, actor move/step, camera follow | `Runtime` |
-| Note audio; buzzer calls stay silent and counted with the firmware engine | `FirmwareAudio`, `QtAudioEngine` |
+| Note audio; the buzzer calls retired by ABI 1.18 are silent with either engine (counted with the firmware engine) | `Runtime`, `FirmwareAudio`, `QtAudioEngine` |
 | `AUD0` samples/instruments/tracks, ADSR, synth and filter, using the firmware's engine | `Audio`, `FirmwareAudio`, `QtAudioEngine` |
 | Volume, channel volume, stereo pan, tempo | `FirmwareAudio`, `QtAudioEngine` |
 | RGB LED emulation driven by audio/runtime activity | `Runtime`, QML player |

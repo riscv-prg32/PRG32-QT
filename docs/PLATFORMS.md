@@ -20,7 +20,10 @@ WebSockets. CI currently uses Qt 6.8.3 where binary Qt kits are installed.
 
 Every target also compiles the PRG32 firmware audio engine. Configuring fetches its sources from
 `riscv-prg32/PRG32` at the pinned `PRG32_SDK_REVISION`, so Git and network access are needed once. Offline builds
-pass `-DPRG32_SDK_DIR=/path/to/PRG32`, or `-DPRG32QT_FIRMWARE_AUDIO=OFF` for the older mixer.
+pass `-DPRG32_SDK_DIR=/path/to/PRG32`, or `-DPRG32QT_FIRMWARE_AUDIO=OFF` for the older mixer. Every platform build
+script configures with `-U PRG32_SDK_REVISION`, so a reused build tree follows the pin in `CMakeLists.txt` instead of
+an older cached value; Linux, Raspberry Pi OS and Windows pass their arguments after it, so an explicit
+`-DPRG32_SDK_REVISION=<commit>` still applies.
 
 Every interactive target listens for the PRG32 device HTTP API on TCP port 8080 and advertises
 `_prg32._tcp.local.` on multicast-capable local networks. See

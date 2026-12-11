@@ -4,6 +4,19 @@ All notable changes to PRG32-QT will be documented here. The project follows Sem
 
 ## [Unreleased]
 
+- PRG32 ABI 1.18 (hash `0x09996dc8`, 182 entries; riscv-prg32/PRG32#61). The buzzer calls #5
+  `prg32_buzzer_tone`, #7 `prg32_buzzer_play_notes` and #8 `prg32_buzzer_sample_u8` are retired: their slots stay,
+  and like the firmware's `prg32_abi_retired_silent` they do nothing. The firmware audio engine already ignored
+  them; the build without it (`PRG32QT_FIRMWARE_AUDIO=OFF`) no longer plays a tone or PCM or pulses the LED for
+  them. ABI 1.17 cartridges (`0xfe1f7da3`) stay accepted, and `cart_abi_minor` becomes 18 with an unchanged feature
+  mask. New CTest case `testRetiredBuzzerSilent`.
+- `PRG32_SDK_REVISION` moves to PRG32 `main` `b5a0cfe` (ABI 1.18, PR #61 merge `e763b3d`), so the fetched SDK is
+  the firmware revision whose ABI table the runtime installs. The firmware audio engine (`components/prg32_audio`)
+  is byte-identical to `398299d`; behavior is unchanged.
+- The platform build scripts configure with `-U PRG32_SDK_REVISION`, so an existing build tree follows a new pin
+  instead of keeping the cached revision (a `build-macos/` cached at `5d2e650` failed to configure). An explicit
+  `-DPRG32_SDK_REVISION` passed to the Linux, Raspberry Pi OS and Windows scripts still applies.
+
 - Crackling sound on slow devices fixed (Pompeii on an iPhone 12, whose frames take 40 to 50 ms). The app now keeps
   the firmware audio engine 120 ms ahead of a wall clock (`FirmwareAudio::advanceTo()`), as the console's audio
   task mixes on its own clock, instead of rendering only 33 ms per finished frame. The audio device buffer grows
