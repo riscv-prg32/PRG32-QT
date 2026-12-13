@@ -11,7 +11,7 @@ option(PRG32QT_TV_MODE "Build a controller-first fullscreen TV application" OFF)
 # mix. On by default; OFF keeps the older float mixer (no ADSR), which is not an audio reference.
 option(PRG32QT_FIRMWARE_AUDIO "Render sound with the PRG32 firmware audio engine" ON)
 set(PRG32_SDK_DIR "" CACHE PATH "PRG32 SDK checkout (default: the pinned PRG32_SDK_REVISION, fetched)")
-set(PRG32_SDK_REVISION "b5a0cfe47a9a3d71643a63accfcc187a920b977f" CACHE STRING "PRG32 SDK commit fetched when PRG32_SDK_DIR is empty")
+set(PRG32_SDK_REVISION "c2345667da40addd275f75d73be2f4fba907a2a3" CACHE STRING "PRG32 SDK commit fetched when PRG32_SDK_DIR is empty")
 
 file(WRITE "${CMAKE_BINARY_DIR}/prg32qt-version.txt" "${PRG32QT_VERSION}\n")
 

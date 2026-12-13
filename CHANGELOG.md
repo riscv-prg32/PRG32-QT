@@ -4,6 +4,15 @@ All notable changes to PRG32-QT will be documented here. The project follows Sem
 
 ## [Unreleased]
 
+- PRG32 ABI 1.19 (hash `0x23d9dda4`, 191 entries; PRG32 `development` `fd24a41`). The microSD file calls #182
+  `prg32_sd_available` to #190 `prg32_sd_list` are installed and the `sd_files` feature (bit 23) is announced, as the
+  firmware does on every target. This host has no card: `prg32_sd_available()` returns 0 and the other eight calls
+  return `PRG32_SD_ERR_UNAVAILABLE` (-1), the answers of a console without a card slot. ABI 1.18 cartridges
+  (`0x09996dc8`) stay accepted; `cart_abi_minor` becomes 19. New CTest case `testSdCallsWithoutCard`.
+- `PRG32_SDK_REVISION` moves to PRG32 `development` `c234566` (ABI 1.19). Since `b5a0cfe` the SDK's
+  `components/prg32_audio` changed only `audio_stress.c` and added `prg32_heap.h` (P4 PSRAM), neither built here: the
+  engine sources this build compiles are byte-identical.
+
 - `scripts/build-macos.sh` now looks for Homebrew Qt 6 (through `brew --prefix`) before the Qt 6.8.3 kit in
   `$HOME/Qt`, which fails to link with the Xcode 26 and later SDKs (`framework 'AGL' not found`). `QT_ROOT` and a kit named
   by the environment (`CMAKE_PREFIX_PATH`, `Qt6_DIR`, `QT_ROOT_DIR`) still come first, so CI is unchanged. The
