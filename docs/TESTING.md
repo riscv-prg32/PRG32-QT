@@ -2,6 +2,13 @@
 
 PRG32-QT uses layered validation.
 
+## A+B+DOWN restart (2026-12-27)
+
+Apple Silicon macOS, Homebrew Qt: macOS app CTest and core CTest pass, with the hold's timing in `core_tests.cpp`. In
+the app, with key events sent to its window by a test helper and with the device protocol's KEY message: a shorter hold
+does nothing; a hold over 2 s returns from Pong to PRG32-OS, which had started it, starts the default slot when one is
+set, and otherwise opens Setup. Not checked: a physical keyboard, a controller and touch.
+
 ## Mouse and cartridge slots (2026-12-26)
 
 `prg32_read_mouse()` (#180) and the slot calls #41 to #46 work as on the console, and PRG32-OS 1.4 runs. Apple Silicon

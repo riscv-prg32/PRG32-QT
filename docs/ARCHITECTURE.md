@@ -135,6 +135,9 @@ pointer, which not every desktop allows.
 same snapshot. `AppController` keeps a remote (KEY) press down until its hold time has passed and two frames have
 read it, as the firmware's remote key table does.
 
+Before each frame `AppController::restartHeld()` looks for A+B+DOWN in the joined sources (`LongPress` in
+`InputState.h`), and after 2 seconds `restartConsole()` starts the default slot, the launching slot, or Setup.
+
 ### Multiplayer
 
 ABI calls #32 through #40 and #139 follow the public PRG32 `prg32_multiplayer` contract. `MultiplayerService` keeps

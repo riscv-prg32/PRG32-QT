@@ -62,7 +62,12 @@ PRG32-QT targets portable ABI-table PRG32 cartridges and follows the public PRG3
   `loaded` is set for the slot the running cartridge was started from. `prg32_cart_select_slot()` and `_select_default()`
   return at once, and the switch happens when the cartridge's update returns, without another draw. An empty slot
   gives -1. As on the console, a stored cartridge that cannot run here is accepted by the call and then refused, and
-  the caller goes on. The default slot is kept in the app's settings; the app does not start it by itself.
+  the caller goes on. The default slot is kept in the app's settings; the app starts it only on
+  the restart below, not when it opens.
+- Restart: A+B+DOWN held for 2 seconds, from any input source, with the timing of `prg32_input_long_press()`. The
+  default slot starts, as on firmware built to start it. Without a default, the console opens its Setup menu, which
+  lists the cartridges; Setup here has no such list, so the app first goes back to the slot whose cartridge started
+  the running one, and opens Setup (with the game paused) when there is none.
 - Mouse (#180, `read_mouse`): movement of the pointer over the game picture since the last call, one count per game
   pixel (+x right, +y down), wheel notches, and the left, right, middle, back and forward buttons. A button pressed
   and released between two calls is reported once. Desktops always report a mouse; phones, tablets and TVs report one

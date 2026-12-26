@@ -1649,6 +1649,20 @@ int main() {
     static_assert(Runtime::AbiMinorVersion == 22);
     static_assert((Runtime::ProvidedFeatures & Runtime::FeatureMultiplayer) != 0);
     static_assert(sizeof(MultiplayerPeer) == 24);
+    static_assert(prg32qt::input::RestartMask == (16 | 32 | 8));
+    // The firmware's restart hold: 2 s without a break, read at least once a second.
+    LongPress press;
+    assert(!press.update(true, 100, 2000));
+    assert(!press.update(true, 1100, 2000));
+    assert(!press.update(true, 2099, 2000));
+    assert(press.update(true, 2100, 2000));
+    assert(!press.update(true, 2101, 2000)); // counts again
+    assert(!press.update(false, 3000, 2000));
+    assert(!press.update(true, 3100, 2000)); // letting go started the time again
+    assert(!press.update(true, 4100, 2000));
+    assert(!press.update(true, 5101, 2000)); // a gap over 1 s did too
+    assert(!press.update(true, 6101, 2000));
+    assert(press.update(true, 7101, 2000));
     InputState input;
     input.set(InputState::Keyboard, 1, true);
     input.set(InputState::Ui, 16, true);

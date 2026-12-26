@@ -175,6 +175,10 @@ ESP32-C6 SoC or cycle-exact microarchitecture simulation. See
 | A | Z or J | Button 1 / A |
 | B | X or K | Button 2 / B |
 | Start / Select | Return, Enter, or Space | Menu/Options or buttons 7–10 |
+| Restart | A + B + Down held for 2 seconds: Z, X and Down | A + B + Down held for 2 seconds |
+
+Restart starts the default cartridge, which PRG32-OS can set. Without one it goes back to the cartridge that started
+the running one, or else opens Setup.
 
 ![macOS player display settings](docs/images/macos-display-settings.png)
 

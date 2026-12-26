@@ -95,6 +95,10 @@ AppController::AppController(QObject* p)
     timer_.setTimerType(Qt::PreciseTimer);
     updateTimerInterval();
     connect(&timer_, &QTimer::timeout, this, [this] {
+        if (restartHeld()) {
+            restartConsole();
+            return;
+        }
         if (startRequestedSlot())
             return;
         QElapsedTimer executionTimer;
@@ -447,6 +451,7 @@ bool AppController::loadImage(const QByteArray& d, const QString& suggestedName,
         return notStarted(e);
     }
 #endif
+    launcherSlot_ = -1; // startRequestedSlot() sets it after a start by a cartridge
     // Before init, which may already ask which slot it runs from.
     console_->setLoadedSlot(slot);
     if (!rt_.load(*c, e) || !rt_.init(e))
@@ -1079,12 +1084,34 @@ bool AppController::startRequestedSlot() {
     const std::optional<int> slot = rt_.takeSlotRequest();
     if (!slot)
         return false;
+    const int launcher = console_->loadedSlot();
     QString error;
-    if (selectSlot(*slot, error))
+    if (selectSlot(*slot, error)) {
+        launcherSlot_ = launcher;
         return true;
+    }
     setStatus(QString("cart%1: %2").arg(*slot).arg(error));
     // Refused, with the asking cartridge still running, or replaced by one that did not start.
     return !running_;
+}
+bool AppController::restartHeld() {
+    if (!restartClock_.isValid())
+        restartClock_.start();
+    // All sources joined and before opposing directions cancel, as in prg32_controller_read(): UP held as
+    // well does not prevent it.
+    const bool down = (input_.merged() & prg32qt::input::RestartMask) == prg32qt::input::RestartMask;
+    return restartPress_.update(down, restartClock_.elapsed(), prg32qt::input::RestartHoldMs);
+}
+void AppController::restartConsole() {
+    releaseRemoteKeys(~quint32(0)); // a restarted console has forgotten them
+    const int defaultSlot = console_->defaultSlot();
+    const int slot = defaultSlot >= 0 ? defaultSlot : launcherSlot_;
+    QString error;
+    if (slot >= 0 && selectSlot(slot, error))
+        return;
+    emit setupRequested();
+    if (!error.isEmpty())
+        setStatus(QString("cart%1: %2").arg(slot).arg(error));
 }
 void AppController::updateMouseCapture() {
     if (frame_)

@@ -16,4 +16,7 @@ constexpr std::uint32_t D = 1u << 8;
 constexpr std::uint32_t L = 1u << 9;
 constexpr std::uint32_t R = 1u << 10;
 constexpr std::uint32_t DirectionMask = Left | Right | Up | Down;
+/** Held for RestartHoldMs, from any source, these restart the console (prg32_controller.c). */
+constexpr std::uint32_t RestartMask = A | B | Down;
+constexpr int RestartHoldMs = 2000;
 } // namespace prg32qt::input

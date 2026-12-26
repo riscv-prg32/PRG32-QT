@@ -263,6 +263,8 @@ class AppController : public QObject {
     void multiplayerCurrentServerChanged();
     /** A host started a cartridge over the device protocol: the player page must show it. */
     void playerRequested();
+    /** The restart buttons were held and no cartridge starts by itself: show the Setup page. */
+    void setupRequested();
     void statusChanged();
     void controllerChanged();
     void ledChanged();
@@ -286,6 +288,13 @@ class AppController : public QObject {
      * @return true when the cartridge that asked is gone; false when it runs on.
      */
     bool startRequestedSlot();
+    /** Read the restart buttons (A+B+DOWN) once. @return true when they have been held long enough. */
+    bool restartHeld();
+    /**
+     * What the console does on A+B+DOWN: start the default slot. Without one, go back to the slot whose
+     * cartridge started this one, and without that to the Setup page.
+     */
+    void restartConsole();
     /** Give the pointer over the game picture to a cartridge that reads the mouse. */
     void updateMouseCapture();
     void saveCartridge(const QByteArray&, const QString&);
@@ -302,6 +311,10 @@ class AppController : public QObject {
 #endif
     QTimer timer_, ipTimer_;
     InputState input_;
+    LongPress restartPress_;
+    QElapsedTimer restartClock_;
+    /** Slot of the cartridge that started the running one with ABI #43 or #46, or -1. */
+    int launcherSlot_ = -1;
     QString status_, deviceIp_, cartridgeName_;
     QString preferredOrientation_ = "auto";
     QString performanceMode_ = "accurate";

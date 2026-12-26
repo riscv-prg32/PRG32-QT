@@ -4,6 +4,9 @@ All notable changes to PRG32-QT will be documented here. The project follows Sem
 
 ## [Unreleased]
 
+- A+B+DOWN held for 2 seconds restarts, as on the console, from the keyboard (Z, X and Down), a controller, the touch
+  controls or remote keys. It starts the default cartridge; without one, it goes back to the cartridge that started
+  this one, such as PRG32-OS, and otherwise opens Setup. It did nothing before.
 - Mouse for cartridges: `prg32_read_mouse()` (#180, ABI 1.16) reads the pointer over the game picture, and
   `read_mouse` (bit 20) is advertised, so cartridges that require it load. Movement is in game pixels; five buttons
   and the wheel are reported, and a click between two frames is not lost. The host pointer is hidden over the picture

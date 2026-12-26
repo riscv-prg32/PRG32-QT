@@ -116,7 +116,8 @@ ApplicationWindow {
             const m=root.keyboardMask(event.key)
             if(m){appController.setKeyboardButton(m,true);event.accepted=true}
         }
-        Keys.onReleased: event => { const m=root.keyboardMask(event.key); if(m){appController.setKeyboardButton(m,false);event.accepted=true} }
+        // A repeating key is still down; X11 also reports its repeats as releases.
+        Keys.onReleased: event => { if(event.isAutoRepeat) return; const m=root.keyboardMask(event.key); if(m){appController.setKeyboardButton(m,false);event.accepted=true} }
     }
     onActiveChanged: if (!active) appController.clearKeyboard()
     Component.onCompleted: {
@@ -428,7 +429,7 @@ ApplicationWindow {
         }
     }
 
-    Connections { target:appController; function onPlayerRequested(){ root.showPlayer() } }
+    Connections { target:appController; function onPlayerRequested(){ root.showPlayer() } function onSetupRequested(){ root.showSetup() } }
     Connections { target:storeClient; function onCartridgeDownloaded(id,data){ if(appController.loadBytes(data,id)) root.showPlayer() } }
 
     Rectangle { visible:root.splashVisible; anchors.fill:parent; color:"black"; z:100
