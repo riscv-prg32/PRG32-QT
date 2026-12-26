@@ -14,6 +14,7 @@
 #include "RiscVDisassembler.h"
 #include "Runtime.h"
 #include "Rv32Cpu.h"
+#include "TypedKey.h"
 #include <cassert>
 #include <climits>
 #include <cstddef>
@@ -527,11 +528,11 @@ static void testFirmwareAudioExtendedCalls() {
     assert(guestWord(runtime, Results + 16) == 0xffffffffu);
 }
 #endif
-// ABI 1.19 table: the hashes of prg32_abi_hash.h, the provided features, and the input rules of Phase E.
-static void testAbi119Table() {
-    static_assert(Runtime::CurrentAbiHash == 0x23d9dda4u);
-    static_assert(Runtime::AbiFunctionCount == 191u);
-    static_assert(Runtime::AbiMinorVersion == 19u);
+// ABI 1.22 table: the hashes of prg32_abi_hash.h, the provided features, and the input rules of Phase E.
+static void testAbi122Table() {
+    static_assert(Runtime::CurrentAbiHash == 0x28080967u);
+    static_assert(Runtime::AbiFunctionCount == 202u);
+    static_assert(Runtime::AbiMinorVersion == 22u);
     static_assert(Runtime::AbiDebugCall == 181u);
     static_assert((Runtime::ProvidedFeatures & Runtime::FeatureSaves) == (1u << 9));
     // PRG32_FEATURE_SAVE_MIN_INTERVAL: a feature bit without a table entry of its own.
@@ -540,6 +541,9 @@ static void testAbi119Table() {
     static_assert((Runtime::ProvidedFeatures & Runtime::FeatureReadKey) == (1u << 19));
     // sd_files (bit 23): announced on every firmware target, with or without a card slot.
     static_assert((Runtime::ProvidedFeatures & Runtime::FeatureSdFiles) == (1u << 23));
+    // key_modifiers (bit 24, ABI 1.20), sd_carts and web (25 and 26, ABI 1.21), cart_icon (27, ABI 1.22).
+    constexpr uint32_t ConsoleFeatures = (1u << 24) | (1u << 25) | (1u << 26) | (1u << 27);
+    static_assert((Runtime::ProvidedFeatures & ConsoleFeatures) == ConsoleFeatures);
     // read_mouse (bit 20) is not provided. audio_pcm16 (bit 10) to audio_handles (bit 18) are provided
     // exactly when the firmware audio engine performs ABI #151-#178.
     constexpr uint32_t ReadMouse = 1u << 20;
@@ -568,7 +572,10 @@ static void testAbi119Table() {
                                 0x61cd4735u,
                                 0xfe1f7da3u,
                                 0x09996dc8u,
-                                0x23d9dda4u})
+                                0x23d9dda4u,
+                                0x5aa3dfddu,
+                                0xe87fa0c4u,
+                                0x28080967u})
         assert(Runtime::abiHashCompatible(hash));
     assert(!Runtime::abiHashCompatible(0));
     constexpr uint32_t Left = 1u << 0, Right = 1u << 1, Up = 1u << 2, Down = 1u << 3, A = 1u << 4;
@@ -681,8 +688,8 @@ static void testRetiredBuzzerSilent() {
     assert(runtime.frame(0, e));
     assert(sink.requests == 0);
 }
-// ABI 1.19 microSD calls #182-#190 on a host with no card: prg32_sd_available() is 0 and every other call
-// returns PRG32_SD_ERR_UNAVAILABLE (-1), as the firmware's build without a card slot does, and the name
+// ABI 1.19-1.21 microSD calls #182-#193 on a host with no card: prg32_sd_available() is 0 and every other
+// call returns PRG32_SD_ERR_UNAVAILABLE (-1), as the firmware's build without a card slot does, and the name
 // buffer given to prg32_sd_list() is left as it was.
 static void testSdCallsWithoutCard() {
     constexpr uint32_t Name = TestLoadAddress + 0x900u;    // "a.txt" for open, size and delete
@@ -718,13 +725,196 @@ static void testSdCallsWithoutCard() {
             c.keepResult(Results + 28);
             c.call(190, {0u, Buffer, BufferBytes});
             c.keepResult(Results + 32);
+            c.call(191, {FirstHandle});
+            c.keepResult(Results + 36);
+            c.call(192, {0u, Buffer, BufferBytes});
+            c.keepResult(Results + 40);
+            c.call(193, {Name});
+            c.keepResult(Results + 44);
         });
+    constexpr uint32_t LastCardCall = 193u; // prg32_cart_card_run
     std::string e;
     assert(runtime.frame(0, e));
     assert(guestWord(runtime, Results + 0) == 0u);
-    for (uint32_t call = 1; call <= Runtime::SdCallLast - Runtime::SdCallFirst; ++call)
+    for (uint32_t call = 1; call <= LastCardCall - Runtime::SdCallFirst; ++call)
         assert(guestWord(runtime, Results + call * 4) == uint32_t(Runtime::SdErrorUnavailable));
     assert(guestWord(runtime, Buffer) == Untouched);
+}
+/** A host whose transfers end when the test says so. */
+class ScriptedConsole final : public ConsoleService {
+  public:
+    std::string started;
+    int abandoned = 0;
+    std::vector<uint8_t> icon;
+    using ConsoleService::finish;
+    const std::vector<uint8_t>* storedIcon(uint8_t slot) override {
+        return slot == 2 ? &icon : nullptr;
+    }
+
+  protected:
+    void beginGet(const std::string& url) override {
+        started = url;
+    }
+    void beginInstall(const std::string& id, const std::string& version, int slot) override {
+        started = id + "@" + version + ">" + std::to_string(slot);
+    }
+    void abandonGet() override {
+        ++abandoned;
+    }
+    bool slotEmpty(int slot) const override {
+        return slot != 0;
+    }
+};
+// The argument rules and request states of prg32_web.c (ABI 1.21).
+static void testConsoleServiceRules() {
+    ConsoleService offline;
+    assert(offline.webStatus() == WebErrorIdle);
+    assert(!offline.webBody() && !offline.webUrl());
+    assert(offline.webGet("ftp://example.org/") == WebErrorUrl);
+    assert(offline.webGet("store:api") == WebErrorUrl);
+    assert(offline.webGet("http://example.org/a b") == WebErrorUrl);
+    assert(offline.webGet("http://example.org/\"") == WebErrorUrl);
+    const std::string prefix = "http://h/";
+    const std::string longest = prefix + std::string(ConsoleService::WebUrlMax - 1 - prefix.size(), 'a');
+    assert(offline.webGet(longest + "a") == WebErrorUrl);
+    // Without a network an accepted request ends in WebErrorConnect, with an empty body.
+    assert(offline.webGet(longest) == 0);
+    assert(offline.webStatus() == WebErrorConnect);
+    assert(offline.webBody()->empty() && *offline.webUrl() == longest);
+    assert(offline.storeInstall("a.game", "1.0.0", ConsoleService::StoreToCard) == WebErrorSlot);
+    assert(offline.storeInstall("a.game", "1.0.0", ConsoleService::SlotCount) == WebErrorSlot);
+    assert(offline.storeInstall("a/game", "1.0.0", 1) == WebErrorUrl);
+    assert(offline.storeInstall("a.game", "", 1) == WebErrorUrl);
+    assert(offline.storeInstall("a.game", "1.0.0", 1) == 0);
+    assert(offline.webStatus() == WebErrorConnect && !offline.webUrl());
+
+    ScriptedConsole console;
+    assert(console.webGet("store:/api/games") == 0 && console.started == "store:/api/games");
+    assert(console.webStatus() == 0 && !console.webBody());
+    // A new request closes the running one.
+    assert(console.webGet("http://b/") == 0 && console.abandoned == 1);
+    console.finish(404, {'n', 'o'}, "http://c/");
+    assert(console.webStatus() == 404 && console.webBody()->size() == 2 && *console.webUrl() == "http://c/");
+    console.webClose();
+    assert(console.webStatus() == WebErrorIdle && console.abandoned == 1);
+    // A failed GET keeps no body; a failed installation keeps the reason.
+    assert(console.webGet("http://b/") == 0);
+    console.finish(WebErrorIo, {'x'});
+    assert(console.webBody()->empty());
+    assert(console.storeInstall("game", "1", 0) == WebErrorSlot);
+    assert(console.storeInstall("game", "1", 3) == 0 && console.started == "game@1>3");
+    console.finish(WebErrorCartridge, {'w', 'h', 'y'});
+    assert(console.webStatus() == WebErrorCartridge && console.webBody()->size() == 3);
+    // A started installation runs on after a close, and the next request waits for it.
+    assert(console.storeInstall("game", "1", 3) == 0);
+    console.webClose();
+    assert(console.webGet("http://b/") == WebErrorBusy);
+    console.finish(200, {});
+    assert(console.webStatus() == WebErrorIdle);
+    assert(console.webGet("http://b/") == 0);
+}
+// A cartridge's calls #194-#201 through the table: arguments, guest copies and their bounds.
+static void testConsoleCalls() {
+    constexpr uint32_t Url = TestLoadAddress + 0x900u;
+    constexpr uint32_t Buffer = TestLoadAddress + 0x940u;
+    constexpr uint32_t Results = TestLoadAddress + 0xa00u;
+    constexpr uint32_t OutsideGuest = 0x10u;
+    constexpr uint32_t IconSlot = 2u;
+    ScriptedConsole console;
+    console.icon = {0x89, 'P', 'N', 'G', 0x0d, 0x0a};
+    Runtime runtime;
+    runtime.setConsoleService(&console);
+    runTestCartridge(
+        runtime,
+        [&](TestCode& c) {
+            // "http://a/" as little-endian words.
+            const char text[12] = "http://a/";
+            for (uint32_t word = 0; word < 3; ++word) {
+                uint32_t value = 0;
+                std::memcpy(&value, text + word * 4, 4);
+                c.li(TestCode::A0, value);
+                c.keepResult(Url + word * 4);
+            }
+            c.call(194, {Url});
+            c.keepResult(Results);
+        },
+        [&](TestCode& c) {
+            c.call(195);
+            c.keepResult(Results + 4);
+            c.call(196);
+            c.keepResult(Results + 8);
+            c.call(197, {1u, Buffer, 2u});
+            c.keepResult(Results + 12);
+            c.call(197, {4u, Buffer, 8u});
+            c.keepResult(Results + 16);
+            c.call(197, {0u, OutsideGuest, 2u});
+            c.keepResult(Results + 20);
+            c.call(198, {Buffer + 16, 9u});
+            c.keepResult(Results + 24);
+            c.call(198, {Buffer + 16, 10u});
+            c.keepResult(Results + 28);
+            c.call(201, {IconSlot, 4u, Buffer + 32, 64u});
+            c.keepResult(Results + 32);
+            c.call(201, {IconSlot, 6u, Buffer + 32, 64u});
+            c.keepResult(Results + 36);
+            c.call(201, {IconSlot + 1, 0u, Buffer + 32, 64u});
+            c.keepResult(Results + 40);
+            c.call(200, {Url, Url, 1u});
+            c.keepResult(Results + 44);
+        });
+    assert(console.started == "http://a/");
+    assert(guestWord(runtime, Results) == 0);
+    std::string e;
+    // Running: no status, size or address yet. The refused installation leaves the request alone.
+    assert(runtime.frame(0, e));
+    assert(guestWord(runtime, Results + 4) == 0);
+    assert(int32_t(guestWord(runtime, Results + 8)) == WebErrorIdle);
+    assert(int32_t(guestWord(runtime, Results + 28)) == WebErrorIdle);
+    assert(int32_t(guestWord(runtime, Results + 44)) == WebErrorUrl);
+    console.finish(200, {'a', 'b', 'c', 'd'});
+    assert(runtime.frame(0, e));
+    assert(guestWord(runtime, Results + 4) == 200);
+    assert(guestWord(runtime, Results + 8) == 4);
+    assert(guestWord(runtime, Results + 12) == 2);
+    assert((guestWord(runtime, Buffer) & 0xffffu) == ('b' | uint32_t('c') << 8));
+    assert(guestWord(runtime, Results + 16) == 0);
+    assert(int32_t(guestWord(runtime, Results + 20)) == WebErrorIdle);
+    assert(int32_t(guestWord(runtime, Results + 24)) == WebErrorTooLarge);
+    assert(guestWord(runtime, Results + 28) == 9);
+    assert(guestWord(runtime, Buffer + 16) == guestWord(runtime, Url));
+    assert(guestWord(runtime, Results + 32) == 2);
+    assert((guestWord(runtime, Buffer + 32) & 0xffffu) == 0x0a0du);
+    assert(guestWord(runtime, Results + 36) == 0);
+    assert(int32_t(guestWord(runtime, Results + 40)) == -1);
+    // The request ends with the cartridge.
+    runTestCartridge(runtime, [](TestCode&) {});
+    assert(console.webStatus() == WebErrorIdle);
+}
+// Ctrl and Alt in the high byte of a typed key (ABI 1.20), as prg32_hid_keyboard_typed() reports them.
+static void testTypedKeyModifiers() {
+    constexpr uint16_t Control = Runtime::KeyModifierControl;
+    constexpr uint16_t Alt = Runtime::KeyModifierAlt;
+    TypedModifiers none;
+    assert(typedKeyValue('S', u's', none) == 's');
+    assert(typedKeyValue(0xe8, u'\u00e8', none) == 0);
+    TypedModifiers control;
+    control.control = true;
+    // Hosts report Ctrl+S as the control code 0x13 and Ctrl+H as a backspace.
+    assert(typedKeyValue('S', u'\x13', control) == (Control | 's'));
+    assert(typedKeyValue('H', u'\b', control) == (Control | 'h'));
+    assert(typedKeyValue(0x01000004, Runtime::KeyEnter, control) == (Control | Runtime::KeyEnter));
+    assert(typedKeyValue(0x01000021, 0, control) == 0); // the Ctrl key alone
+    control.shift = true;
+    assert(typedKeyValue('C', u'\x03', control) == (Control | 'C'));
+    TypedModifiers option;
+    option.alt = true;
+    option.composesText = true;
+    assert(typedKeyValue('S', u'\u00df', option) == (Alt | 's'));
+    assert(typedKeyValue('@', u'@', option) == '@');
+    TypedModifiers both;
+    both.control = true;
+    both.alt = true;
+    assert(typedKeyValue('1', u'1', both) == (Control | Alt | '1'));
 }
 static void testDebugFormat() {
     {
@@ -1189,8 +1379,11 @@ int main() {
     testAbi18Calls();
     testAnalogStick();
     testAbiHashZeroRefused();
-    testAbi119Table();
+    testAbi122Table();
     testSdCallsWithoutCard();
+    testConsoleServiceRules();
+    testConsoleCalls();
+    testTypedKeyModifiers();
     testRetiredBuzzerSilent();
     testDebugFormat();
     testReadKey();
@@ -1230,8 +1423,8 @@ int main() {
     static_assert(prg32qt::input::D == 256);
     static_assert(prg32qt::input::L == 512);
     static_assert(prg32qt::input::R == 1024);
-    static_assert(Runtime::AbiFunctionCount == 191);
-    static_assert(Runtime::AbiMinorVersion == 19);
+    static_assert(Runtime::AbiFunctionCount == 202);
+    static_assert(Runtime::AbiMinorVersion == 22);
     static_assert((Runtime::ProvidedFeatures & Runtime::FeatureMultiplayer) != 0);
     static_assert(sizeof(MultiplayerPeer) == 24);
     InputState input;

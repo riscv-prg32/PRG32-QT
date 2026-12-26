@@ -1,0 +1,9 @@
+prg32_cartridge_debug: P22 sd avail=0 eof=-1 list=-1 run=-1
+prg32_cartridge_debug: P22 bad url=-2 card=-8 idle=-1
+prg32_cartridge_debug: P22 get=0
+prg32_cartridge_debug: P22 web status=200 size=26721 read=63 url=54 https://store.prg32.uniparthenope.it/api/games?limit=2
+prg32_cartridge_debug: P22 body {"featured":[{"architectures":["esp32c6"
+prg32_cartridge_debug: P22 install=0
+prg32_cartridge_debug: P22 installed status=200 icon=8 89PNG
+prg32_cartridge_debug: P22 again=-8 idle=-1
+prg32_cartridge_debug: P22 key=0x6b

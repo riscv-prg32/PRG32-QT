@@ -1,0 +1,8 @@
+prg32_cartridge_debug: P22 sd avail=0 eof=-1 list=-1 run=-1
+prg32_cartridge_debug: P22 bad url=-2 card=-8 idle=-1
+prg32_cartridge_debug: P22 get=0
+prg32_cartridge_debug: P22 web status=-4 size=0 read=0 url=24 store:/api/games?limit=2
+prg32_cartridge_debug: P22 body 
+prg32_cartridge_debug: P22 install=0
+prg32_cartridge_debug: P22 installed status=-4 icon=-1 0
+prg32_cartridge_debug: P22 again=0 idle=-4

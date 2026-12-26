@@ -15,10 +15,12 @@
 #include <QTimer>
 #include <QUrl>
 #include <array>
+#include <functional>
 #include <memory>
 class FrameItem;
 class GamepadBackend;
 class QtAudioEngine;
+class QtConsoleService;
 class QtMultiplayerService;
 class AppController : public QObject {
     Q_OBJECT
@@ -196,9 +198,10 @@ class AppController : public QObject {
     Q_INVOKABLE void clearKeyboard();
     /**
      * A key typed on the player's keyboard, for prg32_read_key (ABI #179): `text` is the character the
-     * key produced, `key` its Qt::Key code for Enter, Backspace, Tab, and Delete.
+     * key produced, `key` its Qt::Key code, and `modifiers` its Qt::KeyboardModifiers. Ctrl and Alt go in the
+     * high byte (ABI 1.20); on macOS they are the Control and Option keys, and Command adds nothing.
      */
-    Q_INVOKABLE void typeKey(int key, const QString& text);
+    Q_INVOKABLE void typeKey(int key, const QString& text, int modifiers = 0);
     /**
      * The TYPE request of the device protocol and of POST /api/type: {"text": ...}. Returns
      * {"ok":true,"typed":n,"pending":n}, or {"ok":false,"error":...} with the firmware's error text.
@@ -243,7 +246,9 @@ class AppController : public QObject {
         return saves_;
     }
     /** Stored cartridge slots, cart0 to cart7, matching the firmware's partition table. */
-    static constexpr int CartridgeSlotCount = 8;
+    static constexpr int CartridgeSlotCount = prg32::ConsoleService::SlotCount;
+    /** Where cartridges' store:/ addresses and installations find the Cartridge Store (ABI 1.21). */
+    void setStoreUrlProvider(std::function<QUrl()> provider);
     /** Select the player layout independently from the physical window orientation. */
     void setPreferredOrientation(const QString& orientation);
     /** Persist whether the desktop player should occupy the full screen. */
@@ -295,6 +300,7 @@ class AppController : public QObject {
     GamepadBackend* gamepad_ = nullptr;
     std::unique_ptr<QtAudioEngine> audio_;
     std::unique_ptr<QtMultiplayerService> multiplayer_;
+    std::unique_ptr<QtConsoleService> console_;
     /** Firmware button bits 0 to 10. */
     static constexpr int RemoteKeyBits = 11;
     /**

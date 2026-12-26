@@ -294,6 +294,83 @@ void Runtime::saveCall(uint32_t index) {
         cpu_.store32(address + uint32_t(field * 4), fields[field], ok);
     result(ok ? 0 : SaveErrorInvalid);
 }
+int Runtime::copyToGuest(
+    const std::vector<uint8_t>& source, uint32_t offset, uint32_t address, uint32_t size, int refused) {
+    if (address == 0)
+        return refused;
+    if (offset >= source.size())
+        return 0;
+    const uint32_t count = std::min(size, uint32_t(source.size() - offset));
+    if (count == 0)
+        return 0;
+    if (!guestBytes(address, count))
+        return refused;
+    bool ok = true;
+    for (uint32_t byte = 0; byte < count; ++byte)
+        cpu_.store8(address + byte, source[offset + byte], ok);
+    return ok ? int(count) : refused;
+}
+void Runtime::consoleCall(uint32_t index) {
+    // Web ABI 1.21 (prg32_web.c) and icon ABI 1.22 (prg32_cart.c): a0-a3 are the arguments, a0 the result.
+    constexpr int ArgumentRegister0 = 10;
+    auto argument = [&](int number) { return cpu_.reg(ArgumentRegister0 + number); };
+    auto result = [&](int value) { cpu_.setReg(ArgumentRegister0, uint32_t(value)); };
+    switch (index) {
+    case 194:
+        // ABI #194 prg32_web_get(url). One byte more than the limit is read, so a long address is refused.
+        result(console_->webGet(guestString(argument(0), ConsoleService::WebUrlMax)));
+        break;
+    case 195:
+        // ABI #195 prg32_web_status().
+        result(console_->webStatus());
+        break;
+    case 196: {
+        // ABI #196 prg32_web_size().
+        const std::vector<uint8_t>* body = console_->webBody();
+        result(body ? int(body->size()) : int(WebErrorIdle));
+        break;
+    }
+    case 197: {
+        // ABI #197 prg32_web_read(offset, buffer, size).
+        const std::vector<uint8_t>* body = console_->webBody();
+        result(body ? copyToGuest(*body, argument(0), argument(1), argument(2), WebErrorIdle)
+                    : int(WebErrorIdle));
+        break;
+    }
+    case 198: {
+        // ABI #198 prg32_web_url(url, capacity): capacity counts the NUL.
+        const std::optional<std::string> url = console_->webUrl();
+        const uint32_t address = argument(0);
+        const uint32_t capacity = argument(1);
+        if (!url || address == 0)
+            result(WebErrorIdle);
+        else if (url->size() + 1 > capacity)
+            result(WebErrorTooLarge);
+        else
+            result(writeCString(address, *url, capacity) ? int(url->size()) : int(WebErrorIdle));
+        break;
+    }
+    case 199:
+        // ABI #199 prg32_web_close() returns void.
+        console_->webClose();
+        break;
+    case 200:
+        // ABI #200 prg32_store_install(id, version, slot).
+        result(console_->storeInstall(guestString(argument(0), ConsoleService::StoreIdMax),
+                                      guestString(argument(1), ConsoleService::StoreVersionMax),
+                                      int32_t(argument(2))));
+        break;
+    case 201: {
+        // ABI #201 prg32_cart_icon_read(uint8_t slot, offset, buffer, size).
+        constexpr int NoIcon = -1;
+        const std::vector<uint8_t>* icon = console_->storedIcon(uint8_t(argument(0)));
+        result(icon ? copyToGuest(*icon, argument(1), argument(2), argument(3), NoIcon) : NoIcon);
+        break;
+    }
+    default:
+        break;
+    }
+}
 bool Runtime::load(const Cartridge& c, std::string& e) {
     if (!c.isPortable()) {
         e = "PRG32-QT accepts portable ABI-table PRG32 cartridges only";
@@ -317,6 +394,8 @@ bool Runtime::load(const Cartridge& c, std::string& e) {
     // prg32_cart.c names the application at load; keys typed for the previous cartridge are dropped.
     appId_ = SaveStore::applicationIdentity(c);
     typedKeys_.clear();
+    // A web request ends with the cartridge that made it (prg32_web_cancel() in load_image_locked()).
+    console_->webClose();
     perf_ = {};
     activePerfCase_ = -1;
     base_ = c.header().loadAddr ? c.header().loadAddr : 0x40800000u;
@@ -447,6 +526,7 @@ std::string Runtime::debugPhase() const {
 }
 void Runtime::stop() {
     track_.reset();
+    console_->webClose();
     if (multiplayer_)
         multiplayer_->leave();
     if (audio_) {
@@ -1748,16 +1828,30 @@ void Runtime::hostCallCore(uint32_t i) {
     case 188:
     case 189:
     case 190:
-        // ABI #183-#190 prg32_sd_open, _read, _write, _seek, _close, _size, _delete and _list: the firmware's
-        // build without a card slot returns PRG32_SD_ERR_UNAVAILABLE for every argument and touches no
-        // guest memory, so no file is opened and no name buffer is written.
+    case 191:
+    case 192:
+    case 193:
+        // ABI #183-#190 prg32_sd_open, _read, _write, _seek, _close, _size, _delete and _list, #191
+        // prg32_sd_eof, #192 prg32_cart_card_list and #193 prg32_cart_card_run: the firmware's build without
+        // a card slot returns PRG32_SD_ERR_UNAVAILABLE for every argument and touches no guest memory, so no
+        // file is opened and no name buffer is written.
         ret(uint32_t(SdErrorUnavailable));
+        break;
+    case 194:
+    case 195:
+    case 196:
+    case 197:
+    case 198:
+    case 199:
+    case 200:
+    case 201:
+        consoleCall(i);
         break;
     default:
         ret(uint32_t(-1));
         break;
     }
-    // All synthetic ABI #0-#190 operations consume deterministic local ESP32-C6 profile time.
+    // All synthetic ABI #0-#201 operations consume deterministic local ESP32-C6 profile time.
     cpu_.chargeAbi(i, timingArguments);
 }
 } // namespace prg32

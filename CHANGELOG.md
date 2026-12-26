@@ -4,6 +4,18 @@ All notable changes to PRG32-QT will be documented here. The project follows Sem
 
 ## [Unreleased]
 
+- PRG32 ABI 1.22 (hash `0x28080967`, 202 entries; PRG32 `development` `30bd4f2`, release v1.9.5). ABI 1.19 to 1.21
+  cartridges (`0x23d9dda4`, `0x5aa3dfdd`, `0xe87fa0c4`) stay accepted; `cart_abi_minor` becomes 22. New for cartridges:
+  - Ctrl and Alt in the high byte of a key typed on a physical keyboard (ABI 1.20, `key_modifiers`, bit 24).
+  - Background web requests, `prg32_web_get()` (#194) to `prg32_web_close()` (#199), and `prg32_store_install()`
+    (#200) into an empty slot (ABI 1.21, `web`, bit 26). The headless runner has no network and answers
+    `PRG32_WEB_ERR_CONNECT`.
+  - `prg32_cart_icon_read()` (#201), the icon packaged with a stored cartridge (ABI 1.22, `cart_icon`, bit 27).
+  - `prg32_sd_eof()` (#191), `prg32_cart_card_list()` (#192) and `prg32_cart_card_run()` (#193, `sd_carts`, bit 25)
+    answer `PRG32_SD_ERR_UNAVAILABLE`: this host has no card.
+- `PRG32_SDK_REVISION` moves to PRG32 `development` `30bd4f2`. The engine sources this build compiles are unchanged
+  since `b5a0cfe`.
+- New CTest `prg32qt_console_service`: web requests, Store installation and icons against a loopback HTTP server.
 - PRG32 ABI 1.19 (hash `0x23d9dda4`, 191 entries; PRG32 `development` `fd24a41`). The microSD file calls #182
   `prg32_sd_available` to #190 `prg32_sd_list` are installed and the `sd_files` feature (bit 23) is announced, as the
   firmware does on every target. This host has no card: `prg32_sd_available()` returns 0 and the other eight calls

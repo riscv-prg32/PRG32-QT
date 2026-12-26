@@ -6,23 +6,24 @@ PRG32-QT targets portable ABI-table PRG32 cartridges and follows the public PRG3
 
 - PRG2 package ABI major 1.
 - RISC-V RV32IMAC guest code, including RV32A word atomics and compressed instructions.
-- PRG32 ABI 1.19, current hash `0x23d9dda4`.
+- PRG32 ABI 1.22, current hash `0x28080967`.
 - Compatible hashes, in the firmware's `prg32_abi_hash.h` order: `0x006427c2`, `0x6be6e8d0`, `0x260f6136`,
   `0xb3845925`, `0x71b93e23` (ABI 1.8), `0x37657de4` (1.9), `0x0c8e97ea` (1.10), `0xa54883e7` (1.11), `0x544d8242`
   (1.12), `0x22f1daae` (1.13), `0xe9738f6c` (1.14), `0x202d7587` (1.15), `0x61cd4735` (1.16), `0xfe1f7da3`
-  (1.17), and `0x09996dc8` (1.18).
+  (1.17), `0x09996dc8` (1.18), `0x23d9dda4` (1.19), `0x5aa3dfdd` (1.20), and `0xe87fa0c4` (1.21).
 - Retired buzzer calls (ABI 1.18): #5 `prg32_buzzer_tone`, #7 `prg32_buzzer_play_notes` and #8
   `prg32_buzzer_sample_u8` keep their slots and do nothing, as the firmware's `prg32_abi_retired_silent`: no sound and
   no delay. Cartridges built before 1.18 that call them still load and run; new PRG32 source cannot call them.
-- 191-entry ABI table. Calls #140 to #143 read the left stick of a macOS game controller (GameController or USB
+- 202-entry ABI table. Calls #140 to #143 read the left stick of a macOS game controller (GameController or USB
   HID) with the firmware's deadzone of 12; a resting stick, or no stick, derives the axes from the directions, as
   on a board without one. The other platform backends report no stick. Buttons C, D, L, and R are bits 7 to 10.
 - Provided features exactly matching the implemented public PRG32 ABI: audio, multiplayer, metrics,
   audio-plus, tilemap, platformer, sprites, saves (`1 << 9`), read_key (`1 << 19`), save_min_interval
-  (`1 << 21`, no new table entry), and sd_files (`1 << 23`). With the firmware audio
+  (`1 << 21`, no new table entry), sd_files (`1 << 23`), key_modifiers (`1 << 24`, no new table entry), sd_carts
+  (`1 << 25`), web (`1 << 26`), and cart_icon (`1 << 27`). With the firmware audio
   engine (`PRG32QT_FIRMWARE_AUDIO`, the default) also audio_pcm16 to audio_handles (`1 << 10` to `1 << 18`): calls
-  #151 to #178 run on the engine of PRG32 SDK `main` at `PRG32_SDK_REVISION` (`c234566` on `development`, ABI 1.19). read_mouse (#180) is installed so the
-  table has the ABI 1.19 layout, but its feature bit is not set: a cartridge that requires it is refused at load,
+  #151 to #178 run on the engine of PRG32 SDK `development` at `PRG32_SDK_REVISION` (`30bd4f2`, ABI 1.22). read_mouse (#180) is installed so the
+  table has the ABI 1.22 layout, but its feature bit is not set: a cartridge that requires it is refused at load,
   and a call returns a zeroed record and 0 (no mouse). Without the firmware audio engine, #151 to #178 are
   installed the same way: 0 for counts and the clock, `0xffffffff` from `prg32_audio_mod_position()`, and `-1`
   from the calls that report a refusal.
@@ -45,9 +46,27 @@ PRG32-QT targets portable ABI-table PRG32 cartridges and follows the public PRG3
   0 and `prg32_sd_open`, `_read`, `_write`, `_seek`, `_close`, `_size`, `_delete` and `_list` return
   `PRG32_SD_ERR_UNAVAILABLE` (-1) without touching guest memory, as the firmware does on a board without a card slot
   (ESP32-C6, QEMU). Only the ESP32-P4 has a card.
+- microSD end of file and cartridges (#191 `prg32_sd_eof`, ABI 1.20; #192 `prg32_cart_card_list` and #193
+  `prg32_cart_card_run`, ABI 1.21, `sd_carts`): `PRG32_SD_ERR_UNAVAILABLE` (-1), for the same reason.
+- Web requests (#194 to #199, ABI 1.21, `web`): one background HTTP or HTTPS GET at a time, with the firmware's
+  limits: addresses of at most 255 printable characters, five redirects, 8 s without data, and a 256 KB body (the
+  limit of a console with PSRAM; an ESP32-C6 keeps 48 KB). `store:/path` names the Cartridge Store chosen in
+  Settings. HTTPS certificates are checked against the system's trust store, and no cookie or credential is sent or
+  kept. As on the console, a cartridge can reach any address this device can, the local network included.
+- Store installation (#200 `prg32_store_install`): downloads a game into an empty slot, `cart0` to `cart7`, after
+  the loader's own checks. It takes the first variant the Store has of `qt`, `qemu`, `esp32c6` and `ios`. A used slot
+  and the microSD card (`PRG32_STORE_TO_CARD`) give `PRG32_WEB_ERR_SLOT`.
+- Icons (#201 `prg32_cart_icon_read`, ABI 1.22, `cart_icon`): the PNG or JPEG of the ICON block of the package in
+  slot 0 to 7, as packaged.
+- Not provided: the slot calls #41 to #46 still answer with fixed values, so a cartridge cannot list or start the
+  slots it installs into. With the missing read_mouse, PRG32-OS 1.4 is therefore refused at load.
 - Typed keys (call #179): up to 32 characters wait, typed by the device protocol's TYPE message, by
   `POST /api/type` with the same rules, and by a physical keyboard in the player, which also presses the buttons
   its keys map to; keys typed before a cartridge loads are dropped. Touch controls press buttons only.
+  Since ABI 1.20 a key typed on a physical keyboard with Ctrl or Alt carries `PRG32_KEY_MOD_CTRL` (`0x0100`) or
+  `PRG32_KEY_MOD_ALT` (`0x0200`); on macOS these are the Control and Option keys, and Command adds nothing. A
+  character that Option or AltGr composes, such as `@` on an Italian keyboard, is typed without modifiers. TYPE adds
+  none.
 - Input rules of PRG32 Phase E: the cartridge sees one input snapshot per frame, after LEFT with RIGHT and UP with
   DOWN cancel (`prg32_input_cancel_opposing()`), and a KEY press stays down until its hold has passed and two frames
   have read it.

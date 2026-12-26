@@ -11,13 +11,14 @@ option(PRG32QT_TV_MODE "Build a controller-first fullscreen TV application" OFF)
 # mix. On by default; OFF keeps the older float mixer (no ADSR), which is not an audio reference.
 option(PRG32QT_FIRMWARE_AUDIO "Render sound with the PRG32 firmware audio engine" ON)
 set(PRG32_SDK_DIR "" CACHE PATH "PRG32 SDK checkout (default: the pinned PRG32_SDK_REVISION, fetched)")
-set(PRG32_SDK_REVISION "c2345667da40addd275f75d73be2f4fba907a2a3" CACHE STRING "PRG32 SDK commit fetched when PRG32_SDK_DIR is empty")
+set(PRG32_SDK_REVISION "30bd4f2a65de42710eb7e6245eca497e9bfc050e" CACHE STRING "PRG32 SDK commit fetched when PRG32_SDK_DIR is empty")
 
 file(WRITE "${CMAKE_BINARY_DIR}/prg32qt-version.txt" "${PRG32QT_VERSION}\n")
 
 add_library(prg32qt_core
     src/core/Audio.cpp
     src/core/Cartridge.cpp
+    src/core/ConsoleService.cpp
     src/core/DebugFormat.cpp
     src/core/Framebuffer.cpp
     src/core/PerformanceTiming.cpp
@@ -96,6 +97,7 @@ if(PRG32QT_BUILD_APP)
       src/qt/main.cpp src/qt/AppController.cpp src/qt/StoreClient.cpp src/qt/FrameItem.cpp src/qt/WebApiServer.cpp
       src/qt/IoProtocolServer.cpp src/qt/IoProtocolServer.h src/qt/SaveFiles.cpp src/qt/SaveFiles.h
       src/qt/QtAudioEngine.cpp src/qt/QtMultiplayerService.cpp src/qt/QtMultiplayerService.h
+      src/qt/QtConsoleService.cpp src/qt/QtConsoleService.h src/qt/TypedKey.h
       src/qt/RasterImageItem.cpp src/qt/RasterImageItem.h src/qt/GamepadBackend.h
       src/qt/MobileSafeArea.h src/qt/MdnsAdvertiser.h)
   if(IOS)
@@ -148,6 +150,13 @@ if(PRG32QT_BUILD_APP)
     target_include_directories(prg32qt_save_files_check PRIVATE src/core src/qt)
     target_link_libraries(prg32qt_save_files_check PRIVATE prg32qt_core Qt6::Core)
     add_test(NAME prg32qt_save_files COMMAND prg32qt_save_files_check)
+    # Web requests and Store installation of ABI 1.21 and the icons of ABI 1.22, against an HTTP server that
+    # the test runs on the loopback interface.
+    qt_add_executable(prg32qt_console_service_check tests/console_service_check.cpp src/qt/QtConsoleService.cpp
+                      src/qt/QtConsoleService.h)
+    target_include_directories(prg32qt_console_service_check PRIVATE src/core src/qt)
+    target_link_libraries(prg32qt_console_service_check PRIVATE prg32qt_core Qt6::Core Qt6::Network)
+    add_test(NAME prg32qt_console_service COMMAND prg32qt_console_service_check)
   endif()
 
   qt_add_executable(PRG32_QT ${PRG32QT_APP_SOURCES})

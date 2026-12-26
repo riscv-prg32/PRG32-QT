@@ -2,6 +2,25 @@
 
 PRG32-QT uses layered validation.
 
+## ABI 1.22, web requests, Store installation and icons (2026-12-26)
+
+The runtime installs the ABI 1.22 table of PRG32 `development` `30bd4f2` (202 entries, hash `0x28080967`, ABI 1.19 to
+1.21 compatible), which is also `PRG32_SDK_REVISION`. Apple Silicon macOS 26, Homebrew Qt:
+
+- Core CTest 5 of 5 with the firmware audio engine ON (Release) and OFF (Debug): `testAbi122Table`,
+  `testSdCallsWithoutCard` (now #182 to #193), `testConsoleServiceRules`, `testConsoleCalls`, `testTypedKeyModifiers`.
+- `scripts/build-macos.sh`: CTest 10 run, 9 passed, including the new `prg32qt_console_service`;
+  `prg32qt_multiplayer` skipped there, and passed against a local PRG32 Multiplayer Server.
+- Whole Store, 900 frames, media verification and input sweep, Accurate and Unlimited: both `catalog=41 passed=38
+  skipped_nonportable=3 failed=0`.
+- App: a probe cartridge built with the SDK fetched a catalog page over HTTPS, installed a game and read its icon.
+- `scripts/build-ios.sh` (device, unsigned) builds. Not built on this Mac, for lack of their Qt kits: Android, Android
+  TV, Apple TV; nor Windows, Linux and Raspberry Pi OS, which CI builds.
+- Not checked: Ctrl and Option with a physical keyboard (the mapping is unit-tested), a game controller, and sound by
+  ear.
+
+Details: [evidence/abi-1.22-console-services-2026-12-26](evidence/abi-1.22-console-services-2026-12-26/checks.md).
+
 ## ABI 1.19, microSD file calls (2026-12-13)
 
 The runtime installs the ABI 1.19 table of PRG32 `development` `fd24a41` (191 entries, hash `0x23d9dda4`, ABI 1.18

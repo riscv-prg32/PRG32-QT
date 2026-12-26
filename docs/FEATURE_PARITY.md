@@ -6,10 +6,11 @@ The public PRG32 ABI is the compatibility baseline for this checklist. A feature
 |---|---|
 | PRG2 header, bounds, entry-point and CRC validation | `src/core/Cartridge.*` |
 | ABI-table portability/import validation | `Cartridge`, `Runtime` |
-| ABI 1.19 / 191 host calls / compatible hashes back to 1.5 | `Runtime` |
-| microSD file calls (ABI 1.19): no card, as a console without a card slot | `Runtime` |
+| ABI 1.22 / 202 host calls / compatible hashes back to 1.5 | `Runtime` |
+| microSD file and cartridge calls (ABI 1.19 to 1.21): no card, as a console without a card slot | `Runtime` |
+| Web requests and Store installation (ABI 1.21), stored cartridges' icons (ABI 1.22) | `ConsoleService`, `QtConsoleService` |
 | Save ABI 1.9 calls, `.prg32sav` containers, application identity | `SaveStore`, `Runtime`, `AppController` |
-| Typed keys, `prg32_read_key()` (ABI 1.16) | `Runtime`, TYPE in `IoProtocolServer` |
+| Typed keys, `prg32_read_key()` (ABI 1.16), Ctrl and Alt (ABI 1.20) | `Runtime`, `TypedKey`, TYPE in `IoProtocolServer` |
 | Cartridge debug lines, `prg32_debug()` (ABI 1.17) | `Runtime`, `DebugFormat`, `AppController` (Qt message log) |
 | Input rules: one snapshot per frame, opposing directions cancel, remote keys read twice | `Runtime`, `AppController` |
 | Device protocol KEY, TYPE and save messages | `IoProtocolServer` |

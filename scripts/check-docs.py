@@ -48,8 +48,8 @@ mdns = "\n".join(
 
 # These values are the serialized ABI-table contract written by Runtime::writeAbiTable.
 for literal, description in (
-    ("191", "host-call count"),
-    ("0x23d9dda4", "current ABI hash"),
+    ("202", "host-call count"),
+    ("0x28080967", "current ABI hash"),
     ("0x006427c2", "compatibility hash 0"),
     ("0x6be6e8d0", "compatibility hash 1"),
     ("0x260f6136", "compatibility hash 2"),
@@ -65,6 +65,9 @@ for literal, description in (
     ("0x61cd4735", "compatibility hash 12"),
     ("0xfe1f7da3", "compatibility hash 13"),
     ("0x09996dc8", "compatibility hash 14"),
+    ("0x23d9dda4", "compatibility hash 15"),
+    ("0x5aa3dfdd", "compatibility hash 16"),
+    ("0xe87fa0c4", "compatibility hash 17"),
 ):
     if literal not in runtime:
         fail(f"Runtime.cpp no longer contains the documented {description} {literal}")

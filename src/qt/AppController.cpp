@@ -3,9 +3,11 @@
 #include "GamepadBackend.h"
 #include "InputButtons.h"
 #include "QtAudioEngine.h"
+#include "QtConsoleService.h"
 #include "QtMultiplayerService.h"
 #include "RiscVDisassembler.h"
 #include "SaveFiles.h"
+#include "TypedKey.h"
 #include <QDebug>
 #include <QDir>
 #include <QFile>
@@ -23,7 +25,11 @@
 #include <cmath>
 AppController::AppController(QObject* p)
     : QObject(p), audio_(std::make_unique<QtAudioEngine>()),
-      multiplayer_(std::make_unique<QtMultiplayerService>()) {
+      multiplayer_(std::make_unique<QtMultiplayerService>()),
+      console_(std::make_unique<QtConsoleService>([this](int slot) { return slotPath(slot); },
+                                                  [this](int slot, const QByteArray& bytes, QString& error) {
+                                                      return uploadSlot(slot, bytes, error);
+                                                  })) {
     QSettings settings;
     preferredOrientation_ = settings.value("display/orientation", "auto").toString();
     if (preferredOrientation_ != "auto" && preferredOrientation_ != "portrait" &&
@@ -54,6 +60,7 @@ AppController::AppController(QObject* p)
     rt_.setAudioSink(audio_.get());
 #endif
     rt_.setMultiplayerService(multiplayer_.get());
+    rt_.setConsoleService(console_.get());
     loadSaves();
     rt_.setSaveStore(&saves_);
     connect(multiplayer_.get(),
@@ -279,24 +286,34 @@ void AppController::noteRemoteKeysRead() {
 bool AppController::typeKeys(const std::vector<uint16_t>& keys, size_t& pending) {
     return rt_.typeKeys(keys, pending);
 }
-void AppController::typeKey(int key, const QString& text) {
+void AppController::typeKey(int key, const QString& text, int modifiers) {
     // Keys with no printable text map to the PRG32_KEY_* values a USB keyboard gives on the console.
-    uint16_t typed = 0;
+    char16_t character = text.size() == 1 ? text.at(0).unicode() : u'\0';
     if (key == Qt::Key_Return || key == Qt::Key_Enter)
-        typed = prg32::Runtime::KeyEnter;
+        character = prg32::Runtime::KeyEnter;
     else if (key == Qt::Key_Backspace)
-        typed = prg32::Runtime::KeyBackspace;
+        character = prg32::Runtime::KeyBackspace;
     else if (key == Qt::Key_Tab)
-        typed = prg32::Runtime::KeyTab;
+        character = prg32::Runtime::KeyTab;
     else if (key == Qt::Key_Delete)
-        typed = prg32::Runtime::KeyDelete;
-    else if (text.size() == 1) {
-        // Only ASCII can be typed (prg32_input_type_char); any other character types nothing.
-        constexpr char16_t FirstNonAscii = 0x80;
-        const char16_t character = text.at(0).unicode();
-        if (character < FirstNonAscii)
-            typed = prg32::Runtime::typeCharacter(uint8_t(character));
-    }
+        character = prg32::Runtime::KeyDelete;
+    const auto held = Qt::KeyboardModifiers::fromInt(modifiers);
+    prg32::TypedModifiers typedModifiers;
+    typedModifiers.shift = held.testFlag(Qt::ShiftModifier);
+    typedModifiers.alt = held.testFlag(Qt::AltModifier);
+#if defined(Q_OS_MACOS) || defined(Q_OS_IOS)
+    // Qt reports Command as ControlModifier and the Control key as MetaModifier. Option also types the
+    // characters that other systems put on AltGr.
+    typedModifiers.control = held.testFlag(Qt::MetaModifier);
+    typedModifiers.composesText = typedModifiers.alt;
+#else
+    typedModifiers.control = held.testFlag(Qt::ControlModifier);
+#ifdef Q_OS_WIN
+    // Windows reports AltGr as Ctrl+Alt.
+    typedModifiers.composesText = typedModifiers.control && typedModifiers.alt;
+#endif
+#endif
+    const uint16_t typed = prg32::typedKeyValue(uint32_t(key), character, typedModifiers);
     if (typed == 0 || !rt_.loaded())
         return;
     // A key typed while the queue is full is dropped, as the console drops it.
@@ -850,6 +867,9 @@ void AppController::refreshIp() {
         deviceIp_ = chosen;
         emit networkChanged();
     }
+}
+void AppController::setStoreUrlProvider(std::function<QUrl()> provider) {
+    console_->setStoreUrlProvider(std::move(provider));
 }
 QString AppController::slotPath(int slot) const {
     QString root = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
