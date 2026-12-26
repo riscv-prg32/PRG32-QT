@@ -104,6 +104,11 @@ class Runtime {
                               FeatureAudioHandles = 1u << 18;
     /** PRG32_FEATURE_READ_KEY: prg32_read_key(), call #179 (ABI 1.16). */
     static constexpr uint32_t FeatureReadKey = 1u << 19;
+    /** PRG32_FEATURE_READ_MOUSE: prg32_read_mouse(), call #180 (ABI 1.16). */
+    static constexpr uint32_t FeatureReadMouse = 1u << 20;
+    /** PRG32_MOUSE_*: the bits of prg32_mouse_t.buttons. */
+    static constexpr uint8_t MouseLeft = 0x01, MouseRight = 0x02, MouseMiddle = 0x04, MouseBack = 0x08,
+                             MouseForward = 0x10;
     /**
      * PRG32_FEATURE_SAVE_MIN_INTERVAL: the save store refuses a cartridge's changed write of a slot less than
      * 1000 ms after its last one with PRG32_SAVE_ERR_BUSY (Phase F increment 12). It adds no table entry, so
@@ -146,14 +151,14 @@ class Runtime {
         FeatureAudioLongSamples | FeatureAudioModExtended | FeatureAudioMix | FeatureAudioHandles |
         FeatureAudioModInvertLoop;
     /**
-     * Features this host implements. prg32_read_mouse() #180 is installed so the table matches ABI 1.22,
-     * but its feature bit is not set: no host mouse is mapped. The audio entries #151-#178 are provided
-     * only with the firmware audio engine; otherwise a cartridge that requires them is refused at load.
+     * Features this host implements. The audio entries #151-#178 are provided only with the firmware audio
+     * engine; otherwise a cartridge that requires them is refused at load.
      */
     static constexpr uint32_t ProvidedFeatures =
         FeatureAudio | FeatureMultiplayer | FeatureMetrics | FeatureAudioPlus | FeatureTilemap |
-        FeaturePlatformer | FeatureSprites | FeatureSaves | FeatureReadKey | FeatureSaveMinInterval |
-        FeatureSdFiles | FeatureKeyModifiers | FeatureSdCarts | FeatureWeb | FeatureCartIcon
+        FeaturePlatformer | FeatureSprites | FeatureSaves | FeatureReadKey | FeatureReadMouse |
+        FeatureSaveMinInterval | FeatureSdFiles | FeatureKeyModifiers | FeatureSdCarts | FeatureWeb |
+        FeatureCartIcon
 #ifdef PRG32QT_FIRMWARE_AUDIO
         | FirmwareEngineAudioFeatures
 #endif
@@ -341,6 +346,29 @@ class Runtime {
     size_t typedKeysPending() const {
         return typedKeys_.size();
     }
+    /**
+     * Tell the cartridge whether a mouse is attached (prg32_read_mouse() #180). Detaching one drops its
+     * unread movement and its buttons.
+     */
+    void setMousePresent(bool present);
+    /** Add movement for the next prg32_read_mouse(): +x right, +y down, +wheel away from the user. */
+    void moveMouse(int dx, int dy, int wheel);
+    /**
+     * The MouseLeft to MouseForward buttons held now. A button pressed and released between two reads is
+     * still reported by the next one, so a quick click is never lost.
+     */
+    void setMouseButtons(uint8_t buttons);
+    /** True once the loaded cartridge has taken the mouse's movement with prg32_read_mouse(). */
+    bool mouseUsed() const {
+        return mouseUsed_;
+    }
+    /**
+     * Take the slot the cartridge asked to start with prg32_cart_select_slot() (#43) or _select_default()
+     * (#46), if any. As in the firmware, the running entry returns first; the host then loads that slot.
+     */
+    std::optional<int> takeSlotRequest();
+    /** Why load() would refuse this cartridge; empty when it can run here. */
+    static std::string refusal(const Cartridge& cartridge);
     /** Host view of `length` guest bytes at guest address `address`, or nullptr when not all in guest memory.
      */
     const uint8_t* guestBytes(uint32_t address, uint32_t length) const;
@@ -374,6 +402,14 @@ class Runtime {
     void saveCall(uint32_t index);
     /** The web, Store and icon calls #194-#201 of ABI 1.21 and 1.22 (PRG32 docs/software/abi.md). */
     void consoleCall(uint32_t index);
+    /** The slot calls #41-#46 (prg32_cart.c). */
+    void slotCall(uint32_t index);
+    /** ABI #42 prg32_cart_get_slot_info(): fill the guest's prg32_cart_info_t; 0 or -1. */
+    int writeSlotInfo(int slot, uint32_t address);
+    /** ABI #43: ask for a stored slot; 0, or -1 when it is empty. */
+    int requestSlot(int slot);
+    /** ABI #180 prg32_read_mouse(). */
+    void mouseCall();
     /** Copy part of a host buffer into guest memory; bytes copied, 0 past the end, or `refused`. */
     int copyToGuest(
         const std::vector<uint8_t>& source, uint32_t offset, uint32_t address, uint32_t size, int refused);
@@ -382,6 +418,9 @@ class Runtime {
     }
     std::string guestString(uint32_t, size_t = 1024) const;
     bool writeCString(uint32_t, const std::string&, size_t);
+    /** Keep text the host owns in the guest's scratch page and return its address, for calls that return
+     * `const char *`. */
+    uint32_t hostText(uint32_t offset, const std::string& text);
     void writeAbiTable();
     uint64_t nowUs() const;
     void pulseLED(int = 69, uint8_t = 180);
@@ -455,6 +494,15 @@ class Runtime {
     std::string appId_;
     /** Characters typed for prg32_read_key(), oldest first, at most TypedKeyQueueSize. */
     std::deque<uint16_t> typedKeys_;
+    bool mousePresent_ = false, mouseUsed_ = false;
+    /** Movement not read yet, kept within PRG32_INPUT_MOUSE_LIMIT. */
+    int32_t mouseX_ = 0, mouseY_ = 0, mouseWheel_ = 0;
+    /** Buttons down now, and those pressed since the last read. */
+    uint8_t mouseButtons_ = 0, mousePressed_ = 0;
+    /** The slot asked for by #43 or #46, until takeSlotRequest(). The last request wins. */
+    std::optional<int> slotRequest_;
+    /** g_generation of prg32_cart.c: cartridges loaded so far. */
+    uint32_t generation_ = 0;
     RGBState led_{};
     uint8_t masterVolume_ = 220;
     std::array<uint8_t, 8> channelVolumes_{};

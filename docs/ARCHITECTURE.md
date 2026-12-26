@@ -40,11 +40,9 @@ without the firmware audio engine (`FirmwareAudio` still counts the calls as `ob
 
 The provided feature mask intentionally includes only implemented public PRG32 services: audio, multiplayer,
 metrics, extended audio, tile maps, platform helpers, sprites, saves, the save minimum interval, read_key,
-sd_files, key_modifiers, sd_carts, web, and cart_icon, and, with the firmware audio
+read_mouse, sd_files, key_modifiers, sd_carts, web, and cart_icon, and, with the firmware audio
 engine (`PRG32QT_FIRMWARE_AUDIO`, the default), the audio features of ABI 1.10 to 1.15. Wi-Fi and the
-keyboard/text-input screens keep safe unavailable/stub semantics and are not advertised. `prg32_read_mouse()` (#180)
-exists only so the table has the 1.22 layout; its feature is not advertised, so the loader refuses a cartridge that
-requires it.
+keyboard/text-input screens keep safe unavailable/stub semantics and are not advertised.
 
 ABI 1.19 appends the microSD file calls #182 to #190 (`prg32_sd_available`, `_open`, `_read`, `_write`, `_seek`,
 `_close`, `_size`, `_delete`, `_list`; feature `sd_files`, bit 23). The firmware announces `sd_files` on every target
@@ -110,6 +108,25 @@ SAVE_EXPORT, SAVE_IMPORT and SAVE_DELETE messages work on the same store.
 or `POST /api/type` (both through `AppController::typeRequest()`), one key at a time by a physical keyboard in the
 player, and emptied when a cartridge loads. `prg32qt-headless --save-dir` gives the runner the same one-file-per-save
 persistence as the app, written to a temporary file and renamed, without the explicit flush to the disk.
+
+### Cartridge slots
+
+`Runtime::slotCall()` answers #41 to #46 from `ConsoleService`, whose own version has eight empty slots
+(`prg32qt-headless`). `QtConsoleService` reads `cart0.prg32` to `cart7.prg32` and parses a file again only when its
+time or size changed. `prg32_cart_select_slot()` only records the request: `Runtime::frame()` and `debugStep()` then
+leave out the draw, as `call_entry()` in `prg32_cart.c` does, and `AppController::startRequestedSlot()` takes it with
+`Runtime::takeSlotRequest()` before the next frame. `Runtime::refusal()` is asked before anything is stopped, so a
+cartridge that cannot run leaves the running one alone.
+
+### Mouse
+
+`FrameItem` turns Qt's hover, mouse and wheel events over the picture into game-pixel movement, wheel notches and
+`PRG32_MOUSE_*` bits; events that Qt makes from touches are ignored. `AppController` passes them to `Runtime`, which
+adds the movement up, keeps at most 1,000,000 counts, and hands out what fits `prg32_mouse_t`, as
+`prg32_input_common.c` does. `FrameItem` takes clicks and hides the host pointer only once the cartridge has read the
+mouse (`Runtime::mouseUsed()`). A cartridge sees movement, not a position, and may scale it, so its pointer drifts
+from the host's; the push when the pointer leaves the picture makes both meet at that edge without capturing the
+pointer, which not every desktop allows.
 
 ### Input rules
 

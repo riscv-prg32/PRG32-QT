@@ -122,7 +122,7 @@ int main(int argc, char** argv) {
         std::cerr
             << "usage: prg32qt-headless file.prg32 [frames] [--require-performance] [--verify-media] "
                "[--unlimited] [--input frame:mask] [--dump-ppm path] [--audio-wav path] [--save-dir path] "
-               "[--type text]\n";
+               "[--type text] [--mouse frame:dx,dy,wheel,buttons]\n";
         return 2;
     }
     std::ifstream f(argv[1], std::ios::binary);
@@ -154,6 +154,12 @@ int main(int argc, char** argv) {
     bool requirePerformance = false;
     bool unlimited = false;
     std::map<int, uint32_t> scriptedInput;
+    // --mouse: movement for prg32_read_mouse() (ABI #180) and the buttons held from that frame on.
+    struct MouseStep {
+        int dx = 0, dy = 0, wheel = 0;
+        unsigned buttons = 0;
+    };
+    std::map<int, MouseStep> scriptedMouse;
     std::string dumpPath;
     std::string audioPath;
     std::string typedText;
@@ -172,6 +178,22 @@ int main(int argc, char** argv) {
             scriptedInput[std::stoi(value.substr(0, separator))] =
                 uint32_t(std::stoul(value.substr(separator + 1), nullptr, 0));
         }
+        if (option == "--mouse" && argument + 1 < argc) {
+            int frame = 0;
+            MouseStep step;
+            constexpr int StepFields = 5;
+            if (std::sscanf(argv[++argument],
+                            "%d:%d,%d,%d,%u",
+                            &frame,
+                            &step.dx,
+                            &step.dy,
+                            &step.wheel,
+                            &step.buttons) != StepFields) {
+                std::cerr << "invalid --mouse value; expected frame:dx,dy,wheel,buttons\n";
+                return 2;
+            }
+            scriptedMouse[frame] = step;
+        }
         if (option == "--dump-ppm" && argument + 1 < argc)
             dumpPath = argv[++argument];
         if (option == "--audio-wav" && argument + 1 < argc)
@@ -181,6 +203,8 @@ int main(int argc, char** argv) {
         if (option == "--type" && argument + 1 < argc)
             typedText = argv[++argument];
     }
+    // Without --mouse the run has no mouse, as an ESP32-C6 or QEMU.
+    r.setMousePresent(!scriptedMouse.empty());
     // Saves (ABI #144-#150) are read from --save-dir from init on; without it they live in memory only.
     if (!r.load(*c, e)) {
         std::cerr << e << "\n";
@@ -220,6 +244,10 @@ int main(int argc, char** argv) {
         uint32_t input = verifyMedia ? inputSequence[size_t(i / 30) % inputSequence.size()] : 0;
         if (auto scripted = scriptedInput.find(i); scripted != scriptedInput.end())
             input = scripted->second;
+        if (auto scripted = scriptedMouse.find(i); scripted != scriptedMouse.end()) {
+            r.moveMouse(scripted->second.dx, scripted->second.dy, scripted->second.wheel);
+            r.setMouseButtons(uint8_t(scripted->second.buttons));
+        }
         const auto frameStart = std::chrono::steady_clock::now();
         if (!r.frame(input, e)) {
             std::cerr << "frame " << i << ": " << e << "\n";

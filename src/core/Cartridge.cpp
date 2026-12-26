@@ -89,6 +89,7 @@ std::optional<Cartridge> Cartridge::parse(std::span<const uint8_t> b, std::strin
         if (!a)
             return std::nullopt;
         c.audio_ = std::move(*a);
+        c.audioBytes_ = size;
         trailing += size;
     }
     for (size_t i = trailing; i + 16 <= b.size(); ++i) {

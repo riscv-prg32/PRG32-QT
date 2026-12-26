@@ -66,13 +66,17 @@ class Cartridge {
     const std::optional<AudioBlock>& audio() const {
         return audio_;
     }
+    /** Bytes of the packaged AUD0 block (its block_size field); 0 without one. */
+    uint32_t audioBytes() const {
+        return audioBytes_;
+    }
     std::string name() const;
     std::string metadataJson() const;
 
   private:
     CartHeaderV1 h_{};
     uint32_t abiHash_ = 0, requiredFeatures_ = 0, optionalFeatures_ = 0, isaFlags_ = 0, relocationOffset_ = 0,
-             relocationCount_ = 0, importModel_ = 0;
+             relocationCount_ = 0, importModel_ = 0, audioBytes_ = 0;
     std::vector<uint8_t> payload_;
     std::vector<MetadataBlock> metadata_;
     std::optional<AudioBlock> audio_;

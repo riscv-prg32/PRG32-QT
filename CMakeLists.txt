@@ -157,6 +157,13 @@ if(PRG32QT_BUILD_APP)
     target_include_directories(prg32qt_console_service_check PRIVATE src/core src/qt)
     target_link_libraries(prg32qt_console_service_check PRIVATE prg32qt_core Qt6::Core Qt6::Network)
     add_test(NAME prg32qt_console_service COMMAND prg32qt_console_service_check)
+    # Mouse events over the game picture, as prg32_read_mouse() (ABI 1.16) reports them.
+    qt_add_executable(prg32qt_mouse_input_check tests/mouse_input_check.cpp src/qt/FrameItem.cpp
+                      src/qt/FrameItem.h)
+    target_include_directories(prg32qt_mouse_input_check PRIVATE src/core src/qt)
+    target_link_libraries(prg32qt_mouse_input_check PRIVATE prg32qt_core Qt6::Core Qt6::Gui Qt6::Quick)
+    add_test(NAME prg32qt_mouse_input COMMAND prg32qt_mouse_input_check)
+    set_tests_properties(prg32qt_mouse_input PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
   endif()
 
   qt_add_executable(PRG32_QT ${PRG32QT_APP_SOURCES})

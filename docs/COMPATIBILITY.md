@@ -18,14 +18,13 @@ PRG32-QT targets portable ABI-table PRG32 cartridges and follows the public PRG3
   HID) with the firmware's deadzone of 12; a resting stick, or no stick, derives the axes from the directions, as
   on a board without one. The other platform backends report no stick. Buttons C, D, L, and R are bits 7 to 10.
 - Provided features exactly matching the implemented public PRG32 ABI: audio, multiplayer, metrics,
-  audio-plus, tilemap, platformer, sprites, saves (`1 << 9`), read_key (`1 << 19`), save_min_interval
+  audio-plus, tilemap, platformer, sprites, saves (`1 << 9`), read_key (`1 << 19`), read_mouse (`1 << 20`), save_min_interval
   (`1 << 21`, no new table entry), sd_files (`1 << 23`), key_modifiers (`1 << 24`, no new table entry), sd_carts
   (`1 << 25`), web (`1 << 26`), and cart_icon (`1 << 27`). With the firmware audio
   engine (`PRG32QT_FIRMWARE_AUDIO`, the default) also audio_pcm16 to audio_handles (`1 << 10` to `1 << 18`): calls
-  #151 to #178 run on the engine of PRG32 SDK `development` at `PRG32_SDK_REVISION` (`30bd4f2`, ABI 1.22). read_mouse (#180) is installed so the
-  table has the ABI 1.22 layout, but its feature bit is not set: a cartridge that requires it is refused at load,
-  and a call returns a zeroed record and 0 (no mouse). Without the firmware audio engine, #151 to #178 are
-  installed the same way: 0 for counts and the clock, `0xffffffff` from `prg32_audio_mod_position()`, and `-1`
+  #151 to #178 run on the engine of PRG32 SDK `development` at `PRG32_SDK_REVISION` (`30bd4f2`, ABI 1.22). Without the
+  firmware audio engine, #151 to #178 are installed but not advertised, so a cartridge that requires them is refused
+  at load, and they answer 0 for counts and the clock, `0xffffffff` from `prg32_audio_mod_position()`, and `-1`
   from the calls that report a refusal.
 - Saves (calls #144 to #150): the firmware's limits (slots 0 to 8, 16 KiB a save, 64 KiB stored per application,
   64 saves and 262,112 stored bytes in all), errors, and `.prg32sav` containers. An application is named as the
@@ -58,8 +57,19 @@ PRG32-QT targets portable ABI-table PRG32 cartridges and follows the public PRG3
   and the microSD card (`PRG32_STORE_TO_CARD`) give `PRG32_WEB_ERR_SLOT`.
 - Icons (#201 `prg32_cart_icon_read`, ABI 1.22, `cart_icon`): the PNG or JPEG of the ICON block of the package in
   slot 0 to 7, as packaged.
-- Not provided: the slot calls #41 to #46 still answer with fixed values, so a cartridge cannot list or start the
-  slots it installs into. With the missing read_mouse, PRG32-OS 1.4 is therefore refused at load.
+- Cartridge slots (#41 to #46): `cart0` to `cart7`, the files the device protocol, `/api/games` and Store
+  installation write. `prg32_cart_get_slot_info()` fills the 68-byte `prg32_cart_info_t` from the stored header;
+  `loaded` is set for the slot the running cartridge was started from. `prg32_cart_select_slot()` and `_select_default()`
+  return at once, and the switch happens when the cartridge's update returns, without another draw. An empty slot
+  gives -1. As on the console, a stored cartridge that cannot run here is accepted by the call and then refused, and
+  the caller goes on. The default slot is kept in the app's settings; the app does not start it by itself.
+- Mouse (#180, `read_mouse`): movement of the pointer over the game picture since the last call, one count per game
+  pixel (+x right, +y down), wheel notches, and the left, right, middle, back and forward buttons. A button pressed
+  and released between two calls is reported once. Desktops always report a mouse; phones, tablets and TVs report one
+  after its first movement over the picture, and never for a finger. Two differences from a USB mouse on the console:
+  the mouse does not also move the axes or press buttons A, B, SELECT, L and R, and when the pointer leaves the
+  picture the cartridge gets 1000 counts towards that side, which brings a drifted on-screen pointer back in step.
+- Network text (#28, #29): the device's IPv4 address, or `-` without one, and an empty network name; never NULL.
 - Typed keys (call #179): up to 32 characters wait, typed by the device protocol's TYPE message, by
   `POST /api/type` with the same rules, and by a physical keyboard in the player, which also presses the buttons
   its keys map to; keys typed before a cartridge loads are dropped. Touch controls press buttons only.

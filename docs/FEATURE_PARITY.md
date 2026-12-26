@@ -14,7 +14,9 @@ The public PRG32 ABI is the compatibility baseline for this checklist. A feature
 | Cartridge debug lines, `prg32_debug()` (ABI 1.17) | `Runtime`, `DebugFormat`, `AppController` (Qt message log) |
 | Input rules: one snapshot per frame, opposing directions cancel, remote keys read twice | `Runtime`, `AppController` |
 | Device protocol KEY, TYPE and save messages | `IoProtocolServer` |
-| Audio calls of ABI 1.10 to 1.15 and `prg32_read_mouse()` | installed, features not advertised |
+| Audio calls of ABI 1.10 to 1.15 | `FirmwareAudio`; installed but not advertised without the firmware engine |
+| Mouse, `prg32_read_mouse()` (ABI 1.16) | `FrameItem`, `Runtime` |
+| Cartridge slots #41 to #46: list, start, default | `ConsoleService`, `QtConsoleService`, `Runtime`, `AppController` |
 | RV32I/M/A/C guest execution | `Rv32Cpu` |
 | Counter CSR reads used by optimized code | `Rv32Cpu` |
 | 320×200 indexed framebuffer + RGB565 palette | `Framebuffer` |

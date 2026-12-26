@@ -9,6 +9,7 @@
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
+#include <QSettings>
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QTemporaryDir>
@@ -109,6 +110,11 @@ int main(int argc, char** argv) {
     QCoreApplication application(argc, argv);
     QTemporaryDir slotFolder;
     assert(slotFolder.isValid());
+    // The default slot's setting goes to this folder, not to the user's settings.
+    QSettings::setDefaultFormat(QSettings::IniFormat);
+    QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, slotFolder.path());
+    QCoreApplication::setOrganizationName(QStringLiteral("riscv-prg32-test"));
+    QCoreApplication::setApplicationName(QStringLiteral("console-service-check"));
     const auto slotPath = [&slotFolder](int slot) {
         return QDir(slotFolder.path()).filePath(QStringLiteral("cart%1.prg32").arg(slot));
     };
@@ -208,6 +214,31 @@ int main(int argc, char** argv) {
         server.responses[download("none", architecture)] = response("404 Not Found", "{}");
     assert(service.storeInstall("none", "1.0.0", 2) == 0);
     assert(finished(service) == 404 && body(service) == "404");
+
+    // The slots' headers, for the slot calls #41-#46, follow the files.
+    assert(service.storedCount() == 1 && !service.storedCartridge(0));
+    const std::optional<prg32::StoredCartridge> listed = service.storedCartridge(1);
+    assert(listed && listed->name == "icon-test" && listed->codeSize == 4 && listed->audioSize == 0);
+    assert(listed->flags == prg32::Cartridge::FlagAbiTable);
+    {
+        QFile damaged(slotPath(4));
+        const bool written = damaged.open(QIODevice::WriteOnly) && damaged.write("not a cartridge") > 0;
+        assert(written);
+    }
+    assert(!service.storedCartridge(4) && service.storedCount() == 1);
+    assert(service.loadedSlot() == -1);
+    service.setLoadedSlot(1);
+    assert(service.loadedSlot() == 1);
+    // The default slot is saved for the next start, and is none once its slot is empty.
+    assert(service.defaultSlot() == -1 && service.setDefaultSlot(4) == -1);
+    assert(service.setDefaultSlot(1) == 0);
+    {
+        QtConsoleService restarted(slotPath, storeSlot);
+        assert(restarted.defaultSlot() == 1);
+    }
+    const bool renamed = QFile::rename(slotPath(1), slotPath(5));
+    assert(renamed && service.defaultSlot() == -1 && service.storedCartridge(5));
+    assert(service.setDefaultSlot(-1) == 0 && service.savedDefaultSlot() == -1);
 
     // 9. An installation runs to its end after a close, and the next request waits for it.
     assert(service.storeInstall("a.game", "1.0.0", 3) == 0);

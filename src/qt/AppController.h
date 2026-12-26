@@ -176,6 +176,7 @@ class AppController : public QObject {
     bool submitScore(const QJsonObject&, QString&);
     QByteArray screenshotBmp() const;
     bool uploadSlot(int, const QByteArray&, QString&);
+    /** Run the cartridge stored in a slot. One this host cannot run leaves the current one running. */
     bool selectSlot(int, QString&);
     Q_INVOKABLE bool loadBytes(const QByteArray&, const QString& suggestedName = {});
     Q_INVOKABLE bool loadFile(const QUrl&);
@@ -278,6 +279,15 @@ class AppController : public QObject {
 
   private:
     void setStatus(QString);
+    /** loadBytes() for a cartridge that came from `slot`, or from none (-1). */
+    bool loadImage(const QByteArray& bytes, const QString& suggestedName, int slot);
+    /**
+     * Start the slot the cartridge asked for with ABI #43 or #46, between two frames.
+     * @return true when the cartridge that asked is gone; false when it runs on.
+     */
+    bool startRequestedSlot();
+    /** Give the pointer over the game picture to a cartridge that reads the mouse. */
+    void updateMouseCapture();
     void saveCartridge(const QByteArray&, const QString&);
     void updateFrame();
     void updateTimerInterval();

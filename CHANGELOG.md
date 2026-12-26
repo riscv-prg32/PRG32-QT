@@ -4,6 +4,19 @@ All notable changes to PRG32-QT will be documented here. The project follows Sem
 
 ## [Unreleased]
 
+- Mouse for cartridges: `prg32_read_mouse()` (#180, ABI 1.16) reads the pointer over the game picture, and
+  `read_mouse` (bit 20) is advertised, so cartridges that require it load. Movement is in game pixels; five buttons
+  and the wheel are reported, and a click between two frames is not lost. The host pointer is hidden over the picture
+  while a cartridge reads the mouse, and leaving the picture pushes the cartridge's pointer to that side.
+- Cartridge slots for cartridges: calls #41 to #46 list the headers of `cart0` to `cart7`, keep a default slot and
+  start another slot once the running call has returned. They answered with fixed values before. PRG32-OS 1.4 now
+  runs and starts the stored cartridges.
+- `prg32_wifi_current_ip()` (#28) and `prg32_wifi_current_ssid()` (#29) return text instead of NULL: the device's
+  address, or `-` without a network, and an empty name. A cartridge that printed its address stopped with
+  "load outside memory".
+- A cartridge this host cannot run (not portable, another ABI, missing features) no longer stops the one that is
+  running.
+- `prg32qt-headless --mouse frame:dx,dy,wheel,buttons` scripts the mouse. New CTest `prg32qt_mouse_input`.
 - PRG32 ABI 1.22 (hash `0x28080967`, 202 entries; PRG32 `development` `30bd4f2`, release v1.9.5). ABI 1.19 to 1.21
   cartridges (`0x23d9dda4`, `0x5aa3dfdd`, `0xe87fa0c4`) stay accepted; `cart_abi_minor` becomes 22. New for cartridges:
   - Ctrl and Alt in the high byte of a key typed on a physical keyboard (ABI 1.20, `key_modifiers`, bit 24).

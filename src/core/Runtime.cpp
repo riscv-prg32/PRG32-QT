@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <utility>
 namespace prg32 {
 namespace {
 // Byte offsets in the packed actor record exposed by ABI calls #100-#103.
@@ -43,8 +44,33 @@ constexpr uint32_t SaveCallInfo = 149;
 constexpr uint32_t SaveCallCaps = 150;
 // ABI #164 audio_mod_position() when no module plays.
 constexpr uint32_t NoModulePlaying = 0xffffffffu;
+// Where the strings that ABI #61, #28 and #29 return stay in the scratch page, each with its own room.
+constexpr uint32_t ScratchBandModeOffset = 0, ScratchAddressOffset = 64, ScratchNetworkNameOffset = 128;
+constexpr uint32_t ScratchTextBytes = 64;
 // sizeof(prg32_mouse_t): int16_t dx, int16_t dy, int8_t wheel, uint8_t buttons (ABI #180).
 constexpr uint32_t MouseRecordBytes = 6;
+constexpr uint32_t MouseYOffset = 2, MouseWheelOffset = 4, MouseButtonsOffset = 5;
+// PRG32_INPUT_MOUSE_LIMIT in the firmware's prg32_input_common.h: counts kept for the next reads.
+constexpr int64_t MouseMovementLimit = 1000000;
+// Largest movement one prg32_mouse_t carries: int16_t for dx and dy, int8_t for the wheel, symmetric.
+constexpr int32_t MouseReadLimit = 32767, MouseWheelReadLimit = 127;
+// prg32_cart_info_t (ABI #42), 68 bytes: char slot_name[8], char name[32], five uint32_t, uint16_t flags,
+// then the bytes slot, loaded, stored and audio, and two bytes of padding.
+constexpr uint32_t CartInfoBytes = 68, CartInfoSlotNameBytes = 8, CartInfoNameBytes = 32;
+constexpr uint32_t CartInfoNameOffset = 8, CartInfoLoadAddressOffset = 40, CartInfoCodeSizeOffset = 44,
+                   CartInfoMemSizeOffset = 48, CartInfoAudioSizeOffset = 52, CartInfoGenerationOffset = 56,
+                   CartInfoFlagsOffset = 60, CartInfoSlotOffset = 62, CartInfoLoadedOffset = 63,
+                   CartInfoStoredOffset = 64, CartInfoAudioOffset = 65;
+/** mouse_sum() of prg32_input_common.c: add movement without passing the kept limit. */
+int32_t mouseSum(int32_t total, int32_t delta) {
+    return int32_t(std::clamp(int64_t(total) + delta, -MouseMovementLimit, MouseMovementLimit));
+}
+/** mouse_part() of prg32_input_common.c: take up to `limit` counts and leave the rest. */
+int32_t takeMousePart(int32_t& total, int32_t limit) {
+    const int32_t part = std::clamp(total, -limit, limit);
+    total -= part;
+    return part;
+}
 /** The firmware's digital axis: both directions together cancel, and neither is 0. */
 int32_t digitalAxis(uint32_t input, uint32_t negativeButton, uint32_t positiveButton) {
     int32_t axis = 0;
@@ -371,29 +397,139 @@ void Runtime::consoleCall(uint32_t index) {
         break;
     }
 }
-bool Runtime::load(const Cartridge& c, std::string& e) {
-    if (!c.isPortable()) {
-        e = "PRG32-QT accepts portable ABI-table PRG32 cartridges only";
-        return false;
+void Runtime::slotCall(uint32_t index) {
+    // Slot calls #41-#46 (prg32_cart.c): a0 is the only or first argument, and the result.
+    constexpr int ArgumentRegister0 = 10;
+    const uint32_t argument = cpu_.reg(ArgumentRegister0);
+    int result = -1;
+    switch (index) {
+    case 41:
+        // ABI #41 prg32_cart_stored_count().
+        result = console_->storedCount();
+        break;
+    case 42:
+        // ABI #42 prg32_cart_get_slot_info(uint8_t slot, prg32_cart_info_t *info).
+        result = writeSlotInfo(uint8_t(argument), cpu_.reg(ArgumentRegister0 + 1));
+        break;
+    case 43:
+        // ABI #43 prg32_cart_select_slot(uint8_t slot).
+        result = requestSlot(uint8_t(argument));
+        break;
+    case 44:
+        // ABI #44 prg32_cart_default_slot().
+        result = console_->defaultSlot();
+        break;
+    case 45:
+        // ABI #45 prg32_cart_set_default_slot(int slot).
+        result = console_->setDefaultSlot(int32_t(argument));
+        break;
+    case 46: {
+        // ABI #46 prg32_cart_select_default().
+        const int slot = console_->defaultSlot();
+        result = slot < 0 ? -1 : requestSlot(slot);
+        break;
     }
+    default:
+        break;
+    }
+    cpu_.setReg(ArgumentRegister0, uint32_t(result));
+}
+int Runtime::writeSlotInfo(int slot, uint32_t address) {
+    if (slot >= ConsoleService::SlotCount || address == 0 || !guestBytes(address, CartInfoBytes))
+        return -1;
+    bool ok = true;
+    for (uint32_t byte = 0; byte < CartInfoBytes; ++byte)
+        cpu_.store8(address + byte, 0, ok);
+    writeCString(address, "cart" + std::to_string(slot), CartInfoSlotNameBytes);
+    cpu_.store32(address + CartInfoLoadAddressOffset, base_, ok);
+    cpu_.store32(address + CartInfoGenerationOffset, generation_, ok);
+    cpu_.store8(address + CartInfoSlotOffset, uint8_t(slot), ok);
+    cpu_.store8(address + CartInfoLoadedOffset, console_->loadedSlot() == slot ? 1 : 0, ok);
+    if (const std::optional<StoredCartridge> stored = console_->storedCartridge(slot)) {
+        writeCString(address + CartInfoNameOffset, stored->name, CartInfoNameBytes);
+        cpu_.store32(address + CartInfoCodeSizeOffset, stored->codeSize, ok);
+        cpu_.store32(address + CartInfoMemSizeOffset, stored->memSize, ok);
+        cpu_.store32(address + CartInfoAudioSizeOffset, stored->audioSize, ok);
+        cpu_.store16(address + CartInfoFlagsOffset, stored->flags, ok);
+        cpu_.store8(address + CartInfoStoredOffset, 1, ok);
+        cpu_.store8(address + CartInfoAudioOffset, stored->audioSize > 0 ? 1 : 0, ok);
+    }
+    return ok ? 0 : -1;
+}
+int Runtime::requestSlot(int slot) {
+    // The caller is the running cartridge: loading now would replace the code that made this call.
+    if (slot >= ConsoleService::SlotCount || !console_->storedCartridge(slot))
+        return -1;
+    slotRequest_ = slot;
+    return 0;
+}
+std::optional<int> Runtime::takeSlotRequest() {
+    return std::exchange(slotRequest_, std::nullopt);
+}
+void Runtime::setMousePresent(bool present) {
+    mousePresent_ = present;
+    if (!present) {
+        mouseX_ = mouseY_ = mouseWheel_ = 0;
+        mouseButtons_ = mousePressed_ = 0;
+    }
+}
+void Runtime::moveMouse(int dx, int dy, int wheel) {
+    if (!mousePresent_)
+        return;
+    mouseX_ = mouseSum(mouseX_, dx);
+    mouseY_ = mouseSum(mouseY_, dy);
+    mouseWheel_ = mouseSum(mouseWheel_, wheel);
+}
+void Runtime::setMouseButtons(uint8_t buttons) {
+    if (!mousePresent_)
+        return;
+    mouseButtons_ = buttons;
+    mousePressed_ |= buttons;
+}
+void Runtime::mouseCall() {
+    // ABI #180 prg32_read_mouse(prg32_mouse_t *mouse): a0 is the record and the result. NULL only asks
+    // whether there is a mouse and takes nothing.
+    constexpr int ArgumentRegister0 = 10;
+    const uint32_t address = cpu_.reg(ArgumentRegister0);
+    if (address != 0 && guestBytes(address, MouseRecordBytes)) {
+        bool ok = true;
+        mouseUsed_ = true;
+        cpu_.store16(address, uint16_t(takeMousePart(mouseX_, MouseReadLimit)), ok);
+        cpu_.store16(address + MouseYOffset, uint16_t(takeMousePart(mouseY_, MouseReadLimit)), ok);
+        cpu_.store8(address + MouseWheelOffset, uint8_t(takeMousePart(mouseWheel_, MouseWheelReadLimit)), ok);
+        cpu_.store8(address + MouseButtonsOffset, uint8_t(mouseButtons_ | mousePressed_), ok);
+        mousePressed_ = 0;
+    }
+    cpu_.setReg(ArgumentRegister0, mousePresent_ ? 1 : 0);
+}
+std::string Runtime::refusal(const Cartridge& c) {
+    if (!c.isPortable())
+        return "PRG32-QT accepts portable ABI-table PRG32 cartridges only";
     // Like prg32_cart.c, a portable (v2-header) cartridge must name a compatible hash; 0 is not one.
-    if (!abiHashCompatible(c.abiHash())) {
-        e = "incompatible PRG32 ABI hash";
-        return false;
+    if (!abiHashCompatible(c.abiHash()))
+        return "incompatible PRG32 ABI hash";
+    if (const uint32_t missing = c.requiredFeatures() & ~ProvidedFeatures) {
+        char text[96];
+        std::snprintf(text, sizeof text, "cartridge requires unavailable features 0x%08x", missing);
+        return text;
     }
-    if (c.requiredFeatures() & ~ProvidedFeatures) {
-        char b[96];
-        std::snprintf(b,
-                      sizeof b,
-                      "cartridge requires unavailable features 0x%08x",
-                      c.requiredFeatures() & ~ProvidedFeatures);
-        e = b;
+    return {};
+}
+bool Runtime::load(const Cartridge& c, std::string& e) {
+    if (std::string reason = refusal(c); !reason.empty()) {
+        e = std::move(reason);
         return false;
     }
     cart_ = c;
     // prg32_cart.c names the application at load; keys typed for the previous cartridge are dropped.
     appId_ = SaveStore::applicationIdentity(c);
     typedKeys_.clear();
+    // So is mouse movement (prg32_mouse_clear()); a button still held stays down.
+    mouseX_ = mouseY_ = mouseWheel_ = 0;
+    mousePressed_ = 0;
+    mouseUsed_ = false;
+    slotRequest_.reset();
+    ++generation_;
     // A web request ends with the cartridge that made it (prg32_web_cancel() in load_image_locked()).
     console_->webClose();
     perf_ = {};
@@ -462,6 +598,9 @@ bool Runtime::frame(uint32_t in, std::string& e) {
     lastAudioUs_ = n;
     if (!cpu_.call(base_ + cart_.header().updateOffset, guestPtr(abiOffset_), CallInstructionBudget, e))
         return false;
+    // call_entry() in prg32_cart.c switches cartridges when update returns: this one draws no more.
+    if (slotRequest_)
+        return true;
     if (!cpu_.call(base_ + cart_.header().drawOffset, guestPtr(abiOffset_), CallInstructionBudget, e))
         return false;
     if (performanceMode_ == PerformanceMode::Esp32C6Accurate) {
@@ -486,7 +625,8 @@ bool Runtime::debugStep(uint32_t in, std::string& e) {
         return false;
     if (cpu_.callActive())
         return true;
-    if (debugPhase_ == DebugPhase::Update) {
+    // As in frame(): a cartridge that asked for another slot in its update draws no more.
+    if (debugPhase_ == DebugPhase::Update && !slotRequest_) {
         debugPhase_ = DebugPhase::Draw;
         return cpu_.beginCall(base_ + cart_.header().drawOffset, guestPtr(abiOffset_), e);
     }
@@ -602,6 +742,11 @@ bool Runtime::writeCString(uint32_t p, const std::string& s, size_t cap) {
     if (ok)
         cpu_.store8(p + n, 0, ok);
     return ok;
+}
+uint32_t Runtime::hostText(uint32_t offset, const std::string& text) {
+    const uint32_t address = guestPtr(scratchOffset_ + offset);
+    writeCString(address, text, ScratchTextBytes);
+    return address;
 }
 uint64_t Runtime::nowUs() const {
     if (performanceMode_ == PerformanceMode::Esp32C6Accurate)
@@ -1235,10 +1380,16 @@ void Runtime::hostCallCore(uint32_t i) {
         ret(uint32_t(-1));
         break;
     case 27:
-    case 28:
-    case 29:
     case 30:
         ret(0);
+        break;
+    case 28:
+        // ABI #28 prg32_wifi_current_ip(): text owned by the host, never NULL.
+        ret(hostText(ScratchAddressOffset, console_->networkAddress()));
+        break;
+    case 29:
+        // ABI #29 prg32_wifi_current_ssid(): this host does not know the network's name.
+        ret(hostText(ScratchNetworkNameOffset, {}));
         break;
     case 32:
         // ABI #32 multiplayer_init(): initialize the shared Store WebSocket transport.
@@ -1290,18 +1441,12 @@ void Runtime::hostCallCore(uint32_t i) {
         break;
     }
     case 41:
-        ret(1);
-        break;
     case 42:
-        ret(uint32_t(-1));
-        break;
     case 43:
+    case 44:
     case 45:
     case 46:
-        ret(0);
-        break;
-    case 44:
-        ret(0);
+        slotCall(i);
         break;
     case 47:
         // ABI #47 log_clear().
@@ -1366,8 +1511,7 @@ void Runtime::hostCallCore(uint32_t i) {
         ret(0);
         break;
     case 61:
-        writeCString(guestPtr(scratchOffset_), "NONE", 16);
-        ret(guestPtr(scratchOffset_));
+        ret(hostText(ScratchBandModeOffset, "NONE"));
         break;
     case 69:
     case 71:
@@ -1804,12 +1948,7 @@ void Runtime::hostCallCore(uint32_t i) {
         break;
     }
     case 180:
-        // ABI #180 read_mouse(prg32_mouse_t*): no mouse, so *mouse (6 bytes) is zeroed and 0 returned.
-        if (a(0)) {
-            for (uint32_t byte = 0; byte < MouseRecordBytes; ++byte)
-                cpu_.store8(a(0) + byte, 0, ok);
-        }
-        ret(0);
+        mouseCall();
         break;
     case 181:
         // ABI #181 prg32_debug(const char *format, ...) (ABI 1.17, `core`): returns void.

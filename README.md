@@ -18,7 +18,8 @@ Supported host targets are **Windows, Linux, Raspberry Pi OS/Raspbian, macOS, iO
   and 1.22), printf-style debug lines (`prg32_debug()`, ABI 1.17, to
   standard error or Qt's message log), and, through the
   firmware's own audio engine, the audio calls of ABI 1.10 to 1.15 (MOD, voices, buses, scheduling) are provided;
-  the mouse is installed but not advertised, so cartridges that require it are refused.
+  the mouse (`prg32_read_mouse()`, ABI 1.16) reads the pointer over the game picture, and the slot calls (#41 to
+  #46) let a cartridge such as PRG32-OS list `cart0` to `cart7` and start one of them.
 - 320x200 indexed/RGB565 rendering, primitives, text, tiles, playfields, parallax, platform helpers, RGB565/indexed/bitplane sprites and animation.
 - The PRG32 firmware's audio engine (8 voices, ADSR, synth and filter, AUD0 samples and tracks, stereo), played through Qt Multimedia.
 - Safe-area-aware touch controls on mobile; keyboard plus hot-plug game controller support on desktop; controller-first, game-only fullscreen presentation on TV.
@@ -152,6 +153,10 @@ performance, and Auto, Portrait, or Landscape independently of the window shape 
 desktop, to make fullscreen the persistent default. iOS and Android reserve the native status/notch/home-indicator
 safe area and do not offer fullscreen. On Windows, macOS, Linux, Apple TV, and Android TV fullscreen shows only the letterboxed 320x200
 game area; use the keyboard or controller. On desktop, `Escape` leaves the player and returns to Setup.
+In a cartridge that
+reads the mouse, such as PRG32-OS, the pointer over the picture is the cartridge's; move it off the picture to get
+the system pointer back.
+
 Keyboard and
 USB/Bluetooth controller inputs share this mapping:
 

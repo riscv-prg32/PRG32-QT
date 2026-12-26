@@ -2,6 +2,24 @@
 
 PRG32-QT uses layered validation.
 
+## Mouse and cartridge slots (2026-12-26)
+
+`prg32_read_mouse()` (#180) and the slot calls #41 to #46 work as on the console, and PRG32-OS 1.4 runs. Apple Silicon
+macOS 26, Homebrew Qt:
+
+- Core CTest 5 of 5 with the firmware audio engine ON (Release) and OFF (Debug): new `testSlotCalls`, `testReadMouse`
+  and `testNetworkText`.
+- `scripts/build-macos.sh`: CTest 11 run, 10 passed, including the new `prg32qt_mouse_input`; `prg32qt_multiplayer`
+  skipped there, and passed against a local PRG32 Multiplayer Server.
+- Whole Store, 900 frames, Accurate and Unlimited: both `catalog=42 passed=39 skipped_nonportable=3 failed=0`.
+- App: PRG32-OS listed the stored cartridges and started one with a double click (events sent to the window by a test
+  helper, not by a physical mouse).
+- `scripts/build-ios.sh` (device, unsigned) builds. Android, Android TV, Apple TV, Windows, Linux and Raspberry Pi OS are
+  built only in CI.
+- Not checked: a physical mouse, and a mouse on a phone, tablet or TV.
+
+Details: [evidence/mouse-and-slots-2026-12-26](evidence/mouse-and-slots-2026-12-26/checks.md).
+
 ## ABI 1.22, web requests, Store installation and icons (2026-12-26)
 
 The runtime installs the ABI 1.22 table of PRG32 `development` `30bd4f2` (202 entries, hash `0x28080967`, ABI 1.19 to

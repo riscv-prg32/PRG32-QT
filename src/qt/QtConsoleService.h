@@ -1,4 +1,4 @@
-// Qt transfers and slot files behind the web, Store and icon calls #194-#201 (ABI 1.21 and 1.22).
+// Qt transfers and slot files behind the slot calls #41-#46 and the web, Store and icon calls #194-#201.
 #pragma once
 #include "ConsoleService.h"
 #include <QByteArray>
@@ -7,6 +7,7 @@
 #include <QObject>
 #include <QPointer>
 #include <QUrl>
+#include <array>
 #include <functional>
 class QNetworkReply;
 /**
@@ -26,12 +27,22 @@ class QtConsoleService final : public QObject, public prg32::ConsoleService {
     /** The Cartridge Store that store:/ addresses and installations use, read at each request. */
     void setStoreUrlProvider(std::function<QUrl()> provider);
     const std::vector<uint8_t>* storedIcon(uint8_t slot) override;
+    std::optional<prg32::StoredCartridge> storedCartridge(int slot) override;
+    int savedDefaultSlot() const override;
+    int loadedSlot() const override {
+        return loadedSlot_;
+    }
+    /** Name the slot the running cartridge came from; -1 for a file or a Store download. */
+    void setLoadedSlot(int slot) {
+        loadedSlot_ = slot;
+    }
 
   protected:
     void beginGet(const std::string& url) override;
     void beginInstall(const std::string& id, const std::string& version, int slot) override;
     void abandonGet() override;
     bool slotEmpty(int slot) const override;
+    bool saveDefaultSlot(int slot) override;
 
   private:
     /** Receives an HTTP status or a WebError, the body, and the address it came from. */
@@ -49,12 +60,15 @@ class QtConsoleService final : public QObject, public prg32::ConsoleService {
     std::function<QUrl()> storeUrl_;
     QNetworkAccessManager network_;
     QPointer<QNetworkReply> reply_;
-    /** The icon read last: a cartridge reads one in many small pieces. */
-    struct IconCache {
-        QString path;
+    /** One slot's file as it was read last: cartridges ask for icons in many small pieces. */
+    struct SlotFile {
         QDateTime modified;
         qint64 size = -1;
-        bool found = false;
-        std::vector<uint8_t> icon;
-    } iconCache_;
+        std::optional<prg32::StoredCartridge> cartridge;
+        std::optional<std::vector<uint8_t>> icon;
+    };
+    /** The slot's file, read again only when it changed; nullptr when the slot is empty. */
+    const SlotFile* slotFile(int slot);
+    std::array<SlotFile, SlotCount> slotFiles_;
+    int loadedSlot_ = -1;
 };

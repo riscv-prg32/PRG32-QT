@@ -94,6 +94,37 @@ void ConsoleService::finish(int status, std::vector<uint8_t> body, const std::st
 const std::vector<uint8_t>* ConsoleService::storedIcon(uint8_t) {
     return nullptr;
 }
+std::optional<StoredCartridge> ConsoleService::storedCartridge(int) {
+    return std::nullopt;
+}
+int ConsoleService::loadedSlot() const {
+    return -1;
+}
+int ConsoleService::storedCount() {
+    int count = 0;
+    for (int slot = 0; slot < SlotCount; ++slot) {
+        if (storedCartridge(slot))
+            ++count;
+    }
+    return count;
+}
+int ConsoleService::defaultSlot() {
+    const int slot = savedDefaultSlot();
+    const bool usable = slot >= 0 && slot < SlotCount && storedCartridge(slot);
+    return usable ? slot : -1;
+}
+int ConsoleService::setDefaultSlot(int slot) {
+    if (slot >= SlotCount || (slot >= 0 && !storedCartridge(slot)))
+        return -1;
+    return saveDefaultSlot(std::max(slot, -1)) ? 0 : -1;
+}
+int ConsoleService::savedDefaultSlot() const {
+    return -1;
+}
+bool ConsoleService::saveDefaultSlot(int slot) {
+    // Without storage only "no default" can be kept.
+    return slot < 0;
+}
 void ConsoleService::beginGet(const std::string&) {
     finish(WebErrorConnect, {});
 }

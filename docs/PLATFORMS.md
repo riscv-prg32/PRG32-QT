@@ -4,10 +4,10 @@ PRG32-QT keeps cartridge execution in portable C++20 and confines host-specific 
 
 | Host | UI/runtime | Input | Build validation |
 |---|---|---|---|
-| Windows 10/11 | Qt 6 desktop | keyboard + WinMM USB/game controllers | GitHub Actions Windows Qt job |
-| Linux desktop | Qt 6 desktop | keyboard + Linux joystick devices | GitHub Actions Linux Qt job |
-| Raspberry Pi OS / Raspbian | Qt 6 Linux ARM | keyboard + `/dev/input/js*` controllers | ARM64 Debian Trixie Qt build proxy in CI plus native Pi build script |
-| macOS | Qt 6 desktop | keyboard + Apple GameController + generic USB HID joystick/gamepad fallback | GitHub Actions macOS Qt job |
+| Windows 10/11 | Qt 6 desktop | keyboard, mouse + WinMM USB/game controllers | GitHub Actions Windows Qt job |
+| Linux desktop | Qt 6 desktop | keyboard, mouse + Linux joystick devices | GitHub Actions Linux Qt job |
+| Raspberry Pi OS / Raspbian | Qt 6 Linux ARM | keyboard, mouse + `/dev/input/js*` controllers | ARM64 Debian Trixie Qt build proxy in CI plus native Pi build script |
+| macOS | Qt 6 desktop | keyboard, mouse + Apple GameController + generic USB HID joystick/gamepad fallback | GitHub Actions macOS Qt job |
 | iOS | Qt 6 mobile | adaptive touch controls; Apple GameController backend is available | GitHub Actions Qt iOS build |
 | Android | Qt 6 mobile | adaptive touch controls | GitHub Actions Qt Android ARM64 build |
 | Apple TV | Qt 6 tvOS | Siri Remote / Apple GameController | CI contract check and Qt-tvOS-kit build when configured |

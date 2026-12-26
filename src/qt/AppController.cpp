@@ -74,6 +74,12 @@ AppController::AppController(QObject* p)
     rt_.setDebugLineCallback([](const std::string& line) {
         qInfo().noquote().nospace() << prg32::Runtime::DebugLineTag << ": " << QString::fromStdString(line);
     });
+#if (defined(Q_OS_MACOS) || defined(Q_OS_WIN) || (defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID))) &&         \
+    !defined(PRG32QT_TV_MODE)
+    // Qt cannot say on every desktop whether a mouse is attached; one is assumed. Elsewhere the first
+    // movement over the picture tells (attachFrame()).
+    rt_.setMousePresent(true);
+#endif
     rt_.setLEDCallback([this](prg32::RGBState v) {
         led_ = v;
         emit ledChanged();
@@ -89,6 +95,8 @@ AppController::AppController(QObject* p)
     timer_.setTimerType(Qt::PreciseTimer);
     updateTimerInterval();
     connect(&timer_, &QTimer::timeout, this, [this] {
+        if (startRequestedSlot())
+            return;
         QElapsedTimer executionTimer;
         executionTimer.start();
         std::string e;
@@ -155,6 +163,7 @@ AppController::AppController(QObject* p)
         }
         if (!frameComplete)
             return;
+        updateMouseCapture();
         // This frame read its input once; a remote key held long enough can now be released.
         noteRemoteKeysRead();
         releaseExpiredRemoteKeys();
@@ -403,6 +412,9 @@ void AppController::updateFrame() {
         frame_->setFrame(rt_.framebuffer().rgb565Pixels());
 }
 bool AppController::loadBytes(const QByteArray& d, const QString& suggestedName) {
+    return loadImage(d, suggestedName, -1);
+}
+bool AppController::loadImage(const QByteArray& d, const QString& suggestedName, int slot) {
     std::string e;
     auto c =
         prg32::Cartridge::parse(std::span<const uint8_t>((const uint8_t*)d.constData(), size_t(d.size())), e);
@@ -410,22 +422,35 @@ bool AppController::loadBytes(const QByteArray& d, const QString& suggestedName)
         setStatus(QString::fromStdString(e));
         return false;
     }
+    // As in prg32_cart.c, a cartridge that cannot run here does not end the one that is running.
+    if (const std::string reason = prg32::Runtime::refusal(*c); !reason.empty()) {
+        setStatus(QString::fromStdString(reason));
+        return false;
+    }
     timer_.stop();
     rt_.stop();
+    // From here on the earlier cartridge is gone, also when this one does not start.
+    const auto notStarted = [this](const std::string& reason) {
+        if (running_) {
+            running_ = false;
+            emit runningChanged();
+        }
+        setStatus(QString::fromStdString(reason));
+        return false;
+    };
 #ifdef PRG32QT_FIRMWARE_AUDIO
     // The firmware audio engine makes the sound; the Runtime's own sink stays silent.
     rt_.setAudioSink(&silentSink_);
     audio_->clearFirmwarePcm(); // the previous cartridge's queued sound must not play into this one
     if (!firmwareAudio_.attach(
             rt_, *c, std::span<const uint8_t>((const uint8_t*)d.constData(), size_t(d.size())), e)) {
-        setStatus(QString::fromStdString(e));
-        return false;
+        return notStarted(e);
     }
 #endif
-    if (!rt_.load(*c, e) || !rt_.init(e)) {
-        setStatus(QString::fromStdString(e));
-        return false;
-    }
+    // Before init, which may already ask which slot it runs from.
+    console_->setLoadedSlot(slot);
+    if (!rt_.load(*c, e) || !rt_.init(e))
+        return notStarted(e);
     currentBytes_ = d;
     cartridgeName_ = QString::fromStdString(c->name());
     auto meta = QJsonDocument::fromJson(QByteArray::fromStdString(c->metadataJson())).object();
@@ -450,6 +475,7 @@ bool AppController::loadBytes(const QByteArray& d, const QString& suggestedName)
     emit cartridgeChanged();
     emit performanceChanged();
     updateFrame();
+    updateMouseCapture();
     if (debugEnabled_)
         inspectMemory(QString("0x%1").arg(rt_.guestBase(), 8, 16, QChar('0')), 128);
     restartAudioClock();
@@ -458,8 +484,9 @@ bool AppController::loadBytes(const QByteArray& d, const QString& suggestedName)
     paused_ = false;
     emit runningChanged();
     emit pausedChanged();
-    QString n = suggestedName.isEmpty() ? cartridgeName_ : suggestedName;
-    saveCartridge(d, n);
+    // A cartridge from a slot is stored already.
+    if (slot < 0)
+        saveCartridge(d, suggestedName.isEmpty() ? cartridgeName_ : suggestedName);
     setStatus(QString("Running %1").arg(cartridgeName_));
     return true;
 }
@@ -507,6 +534,7 @@ void AppController::pause() {
     audio_->clearFirmwarePcm(); // pausing silences the player at once; the engine keeps its voices
 #endif
     input_ = InputState{};
+    rt_.setMouseButtons(0); // its release would not reach a paused cartridge
     paused_ = true;
     emit pausedChanged();
     setStatus(QString("Paused %1").arg(cartridgeName_));
@@ -642,6 +670,10 @@ bool AppController::debugStep() {
         pause();
     debugViewAddress_ = 0;
     debugView_ = "pc";
+    if (startRequestedSlot()) {
+        pause();
+        return running_;
+    }
     std::string error;
     if (!rt_.debugStep(input_.takeMerged(), error)) {
         setStatus(QString::fromStdString(error));
@@ -837,6 +869,19 @@ void AppController::clearKeyboard() {
 }
 void AppController::attachFrame(QObject* o) {
     frame_ = qobject_cast<FrameItem*>(o);
+    if (frame_) {
+        // Only a real mouse makes these signals, so on a phone, tablet or TV the first one shows that a
+        // mouse is there. A paused cartridge gets no movement.
+        connect(frame_, &FrameItem::mouseMoved, this, [this](int dx, int dy, int wheel) {
+            rt_.setMousePresent(true);
+            if (running_ && !paused_)
+                rt_.moveMouse(dx, dy, wheel);
+        });
+        connect(frame_, &FrameItem::mouseButtonsChanged, this, [this](int buttons) {
+            rt_.setMouseButtons(running_ && !paused_ ? uint8_t(buttons) : uint8_t(0));
+        });
+        updateMouseCapture();
+    }
     updateFrame();
 }
 void AppController::playStartupTone() {
@@ -865,6 +910,7 @@ void AppController::refreshIp() {
     }
     if (deviceIp_ != chosen) {
         deviceIp_ = chosen;
+        console_->setNetworkAddress(deviceIp_.toStdString());
         emit networkChanged();
     }
 }
@@ -892,7 +938,7 @@ void AppController::runPerformanceTest() {
         return;
     auto bytes = currentBytes_;
     auto name = cartridgeName_;
-    if (loadBytes(bytes, name))
+    if (loadImage(bytes, name, console_->loadedSlot()))
         setStatus("Performance test running — results at /api/performance.json");
 }
 QJsonObject AppController::runtimeJson() const {
@@ -1023,11 +1069,26 @@ bool AppController::selectSlot(int slot, QString& error) {
         error = "slot is empty";
         return false;
     }
-    if (!loadBytes(file.readAll(), QString("cart%1").arg(slot))) {
+    if (!loadImage(file.readAll(), QString("cart%1").arg(slot), slot)) {
         error = status_;
         return false;
     }
     return true;
+}
+bool AppController::startRequestedSlot() {
+    const std::optional<int> slot = rt_.takeSlotRequest();
+    if (!slot)
+        return false;
+    QString error;
+    if (selectSlot(*slot, error))
+        return true;
+    setStatus(QString("cart%1: %2").arg(*slot).arg(error));
+    // Refused, with the asking cartridge still running, or replaced by one that did not start.
+    return !running_;
+}
+void AppController::updateMouseCapture() {
+    if (frame_)
+        frame_->setMouseCaptured(running_ && rt_.mouseUsed());
 }
 QJsonObject AppController::memoryJson() const {
     auto m = rt_.loaded() ? rt_.cartridge().header().memSize : 0;

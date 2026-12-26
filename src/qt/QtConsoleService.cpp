@@ -5,6 +5,7 @@
 #include <QFileInfo>
 #include <QNetworkReply>
 #include <QNetworkRequest>
+#include <QSettings>
 #include <QUrlQuery>
 #include <array>
 #include <span>
@@ -14,6 +15,8 @@ namespace {
 constexpr int TimeoutMs = 8000;
 constexpr int MaximumRedirects = 5;
 constexpr int HttpOk = 200;
+/** Where the default slot of ABI calls #44 and #45 is kept. */
+constexpr const char* DefaultSlotSetting = "cartridges/defaultSlot";
 /** Store variants this host runs, in StoreClient::downloadGame()'s order of preference. */
 constexpr std::array<const char*, 4> Architectures = {"qt", "qemu", "esp32c6", "ios"};
 
@@ -205,31 +208,52 @@ void QtConsoleService::downloadGame(const QString& id, const QString& version, i
 void QtConsoleService::finishInstall(int status, const QString& reason) {
     finish(status, bytesOf(reason.toUtf8()));
 }
-const std::vector<uint8_t>* QtConsoleService::storedIcon(uint8_t slot) {
-    if (slot >= SlotCount)
+const QtConsoleService::SlotFile* QtConsoleService::slotFile(int slot) {
+    if (slot < 0 || slot >= SlotCount)
         return nullptr;
     const QFileInfo info(slotPath_(slot));
     if (!info.exists())
         return nullptr;
-    const bool cached = iconCache_.path == info.filePath() && iconCache_.modified == info.lastModified() &&
-                        iconCache_.size == info.size();
-    if (!cached) {
-        iconCache_ = {info.filePath(), info.lastModified(), info.size(), false, {}};
-        QFile file(info.filePath());
-        if (!file.open(QIODevice::ReadOnly))
-            return nullptr;
-        std::string error;
-        const auto cartridge = prg32::Cartridge::parse(spanOf(file.readAll()), error);
-        if (cartridge) {
-            for (const prg32::MetadataBlock& block : cartridge->metadata()) {
-                // PRG32_CART_META_BLOCK_ICON: the PNG or JPEG file as packaged.
-                if (block.type == "ICON") {
-                    iconCache_.icon = block.data;
-                    iconCache_.found = true;
-                    break;
-                }
-            }
+    SlotFile& cached = slotFiles_[size_t(slot)];
+    if (cached.modified == info.lastModified() && cached.size == info.size())
+        return &cached;
+    cached = {info.lastModified(), info.size(), std::nullopt, std::nullopt};
+    QFile file(info.filePath());
+    if (!file.open(QIODevice::ReadOnly))
+        return &cached;
+    std::string error;
+    const auto cartridge = prg32::Cartridge::parse(spanOf(file.readAll()), error);
+    if (!cartridge)
+        return &cached;
+    const prg32::CartHeaderV1& header = cartridge->header();
+    cached.cartridge = {
+        cartridge->name(), header.codeSize, header.memSize, cartridge->audioBytes(), header.flags};
+    for (const prg32::MetadataBlock& block : cartridge->metadata()) {
+        // PRG32_CART_META_BLOCK_ICON: the PNG or JPEG file as packaged.
+        if (block.type == "ICON") {
+            cached.icon = block.data;
+            break;
         }
     }
-    return iconCache_.found ? &iconCache_.icon : nullptr;
+    return &cached;
+}
+const std::vector<uint8_t>* QtConsoleService::storedIcon(uint8_t slot) {
+    const SlotFile* file = slotFile(slot);
+    return file && file->icon ? &*file->icon : nullptr;
+}
+std::optional<prg32::StoredCartridge> QtConsoleService::storedCartridge(int slot) {
+    const SlotFile* file = slotFile(slot);
+    return file ? file->cartridge : std::nullopt;
+}
+int QtConsoleService::savedDefaultSlot() const {
+    return QSettings().value(DefaultSlotSetting, -1).toInt();
+}
+bool QtConsoleService::saveDefaultSlot(int slot) {
+    QSettings settings;
+    if (slot < 0)
+        settings.remove(DefaultSlotSetting);
+    else
+        settings.setValue(DefaultSlotSetting, slot);
+    settings.sync();
+    return settings.status() == QSettings::NoError;
 }

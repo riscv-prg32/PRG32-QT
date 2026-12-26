@@ -15,12 +15,14 @@
 #include "Runtime.h"
 #include "Rv32Cpu.h"
 #include "TypedKey.h"
+#include <array>
 #include <cassert>
 #include <climits>
 #include <cstddef>
 #include <cstring>
 #include <functional>
 #include <iostream>
+#include <map>
 #include <optional>
 using namespace prg32;
 static void put16(std::vector<uint8_t>& b, size_t o, uint16_t v) {
@@ -544,13 +546,12 @@ static void testAbi122Table() {
     // key_modifiers (bit 24, ABI 1.20), sd_carts and web (25 and 26, ABI 1.21), cart_icon (27, ABI 1.22).
     constexpr uint32_t ConsoleFeatures = (1u << 24) | (1u << 25) | (1u << 26) | (1u << 27);
     static_assert((Runtime::ProvidedFeatures & ConsoleFeatures) == ConsoleFeatures);
-    // read_mouse (bit 20) is not provided. audio_pcm16 (bit 10) to audio_handles (bit 18) are provided
-    // exactly when the firmware audio engine performs ABI #151-#178.
-    constexpr uint32_t ReadMouse = 1u << 20;
+    static_assert((Runtime::ProvidedFeatures & Runtime::FeatureReadMouse) == (1u << 20));
+    // audio_pcm16 (bit 10) to audio_handles (bit 18) are provided exactly when the firmware audio engine
+    // performs ABI #151-#178.
     // audio_mod_invert_loop (bit 22) comes with the engine too (PRG32 Phase D increment 19).
     constexpr uint32_t EngineAudio = (1u << 10) | (1u << 11) | (1u << 12) | (1u << 13) | (1u << 14) |
                                      (1u << 15) | (1u << 16) | (1u << 17) | (1u << 18) | (1u << 22);
-    static_assert((Runtime::ProvidedFeatures & ReadMouse) == 0);
     static_assert(Runtime::FirmwareEngineAudioFeatures == EngineAudio);
 #ifdef PRG32QT_FIRMWARE_AUDIO
     static_assert((Runtime::ProvidedFeatures & EngineAudio) == EngineAudio);
@@ -746,7 +747,16 @@ class ScriptedConsole final : public ConsoleService {
     std::string started;
     int abandoned = 0;
     std::vector<uint8_t> icon;
+    std::map<int, StoredCartridge> stored;
+    int running = -1, savedDefault = -1;
     using ConsoleService::finish;
+    std::optional<StoredCartridge> storedCartridge(int slot) override {
+        const auto found = stored.find(slot);
+        return found == stored.end() ? std::nullopt : std::optional(found->second);
+    }
+    int loadedSlot() const override {
+        return running;
+    }
     const std::vector<uint8_t>* storedIcon(uint8_t slot) override {
         return slot == 2 ? &icon : nullptr;
     }
@@ -764,7 +774,216 @@ class ScriptedConsole final : public ConsoleService {
     bool slotEmpty(int slot) const override {
         return slot != 0;
     }
+    int savedDefaultSlot() const override {
+        return savedDefault;
+    }
+    bool saveDefaultSlot(int slot) override {
+        savedDefault = slot;
+        return true;
+    }
 };
+// The slot calls #41-#46 (prg32_cart.c): prg32_cart_info_t, the default slot, and a switch that waits for
+// the running entry to return.
+static void testSlotCalls() {
+    constexpr uint32_t Results = TestLoadAddress + 0x900u;
+    constexpr uint32_t Info = TestLoadAddress + 0xa00u;
+    constexpr uint32_t EmptyInfo = TestLoadAddress + 0xa80u;
+    constexpr uint32_t OutsideGuest = 0x10u;
+    constexpr uint32_t Untouched = 0x5a5a5a5au;
+    ScriptedConsole console;
+    console.stored[3] = {"Pong", 0x1234u, 0x5678u, 0x9abu, Cartridge::FlagAudioBlock};
+    console.stored[6] = {"Quiet", 4u, 8u, 0u, Cartridge::FlagAbiTable};
+    console.running = 3;
+    Runtime runtime;
+    runtime.setConsoleService(&console);
+    const auto load = [&] {
+        runTestCartridge(
+            runtime,
+            [&](TestCode& c) {
+                // The word after the 68-byte record must stay as it is.
+                c.li(TestCode::A0, Untouched);
+                c.keepResult(Info + 68);
+            },
+            [&](TestCode& c) {
+                uint32_t result = Results;
+                const auto call = [&](uint32_t index, std::initializer_list<uint32_t> arguments) {
+                    c.call(index, arguments);
+                    c.keepResult(result);
+                    result += 4;
+                };
+                call(41, {});
+                call(42, {3u, Info});
+                call(42, {5u, EmptyInfo});
+                call(42, {8u, EmptyInfo});
+                call(42, {3u, 0u});
+                call(42, {3u, OutsideGuest});
+                call(44, {});
+                call(46, {});
+                call(45, {5u});
+                call(45, {8u});
+                call(45, {6u});
+                call(44, {});
+                call(43, {5u});
+                call(43, {8u});
+                call(43, {3u});
+                call(46, {});
+            });
+    };
+    load();
+    std::string e;
+    assert(!runtime.takeSlotRequest());
+    assert(runtime.frame(0, e));
+    constexpr uint32_t Refused = uint32_t(-1);
+    const std::array<uint32_t, 16> expected = {
+        2, 0, 0, Refused, Refused, Refused, Refused, Refused, Refused, Refused, 0, 6, Refused, Refused, 0, 0};
+    for (uint32_t call = 0; call < expected.size(); ++call)
+        assert(guestWord(runtime, Results + call * 4) == expected[call]);
+    const auto text = [&](uint32_t address) {
+        return std::string(reinterpret_cast<const char*>(runtime.guestBytes(address, 1)));
+    };
+    assert(text(Info) == "cart3" && text(Info + 8) == "Pong");
+    assert(guestWord(runtime, Info + 40) == TestLoadAddress);
+    assert(guestWord(runtime, Info + 44) == 0x1234u && guestWord(runtime, Info + 48) == 0x5678u);
+    assert(guestWord(runtime, Info + 52) == 0x9abu);
+    assert(guestWord(runtime, Info + 56) == 1u); // the first cartridge loaded
+    // flags, slot 3, loaded; then stored, audio and padding.
+    assert(guestWord(runtime, Info + 60) == (Cartridge::FlagAudioBlock | 3u << 16 | 1u << 24));
+    assert(guestWord(runtime, Info + 64) == 0x0101u);
+    assert(guestWord(runtime, Info + 68) == Untouched);
+    // An empty slot succeeds with only its name, number and the load address.
+    assert(text(EmptyInfo) == "cart5" && guestWord(runtime, EmptyInfo + 8) == 0);
+    assert(guestWord(runtime, EmptyInfo + 60) == 5u << 16 && guestWord(runtime, EmptyInfo + 64) == 0);
+    // The last request of the call wins, and it is taken once.
+    assert(runtime.takeSlotRequest() == 6);
+    assert(!runtime.takeSlotRequest());
+    // A default whose slot was emptied is none; a request does not outlive its cartridge.
+    console.stored.erase(6);
+    assert(console.defaultSlot() == -1 && console.setDefaultSlot(-1) == 0 && console.savedDefault == -1);
+    assert(runtime.frame(0, e));
+    load();
+    assert(!runtime.takeSlotRequest());
+
+    // After a request the old cartridge's draw does not run, in a whole frame or in the debugger.
+    TestCode code;
+    code.begin();
+    code.end();
+    const uint32_t updateOffset = code.begin();
+    code.call(43, {3u});
+    code.end();
+    const uint32_t drawOffset = code.begin();
+    code.li(TestCode::A0, Untouched);
+    code.keepResult(Results + 0x80u);
+    code.end();
+    const auto cartridge = testCartridge(code, updateOffset, drawOffset);
+    assert(cartridge && runtime.load(*cartridge, e) && runtime.init(e));
+    assert(runtime.frame(0, e));
+    assert(runtime.takeSlotRequest() == 3);
+    assert(guestWord(runtime, Results + 0x80u) == 0);
+    do {
+        assert(runtime.debugStep(0, e));
+    } while (runtime.debugPhase() != "idle");
+    assert(runtime.takeSlotRequest() == 3);
+    assert(guestWord(runtime, Results + 0x80u) == 0);
+
+    // The console without storage: empty slots that still have names.
+    ConsoleService offline;
+    assert(offline.storedCount() == 0 && offline.defaultSlot() == -1);
+    assert(offline.setDefaultSlot(0) == -1 && offline.setDefaultSlot(-1) == 0);
+}
+// The network's strings #28 and #29 are never NULL, and each keeps its own memory.
+static void testNetworkText() {
+    constexpr uint32_t Results = TestLoadAddress + 0x900u;
+    ScriptedConsole console;
+    Runtime runtime;
+    runtime.setConsoleService(&console);
+    runTestCartridge(
+        runtime,
+        [](TestCode&) {},
+        [&](TestCode& c) {
+            for (uint32_t call = 0; call < 3; ++call) {
+                constexpr uint32_t Calls[] = {28u, 29u, 61u};
+                c.call(Calls[call], {0u});
+                c.keepResult(Results + call * 4);
+            }
+        });
+    const auto text = [&](uint32_t call) {
+        const uint32_t address = guestWord(runtime, Results + call * 4);
+        assert(runtime.guestBytes(address, 1));
+        return std::string(reinterpret_cast<const char*>(runtime.guestBytes(address, 1)));
+    };
+    std::string e;
+    assert(runtime.frame(0, e));
+    assert(text(0) == "-" && text(1).empty() && text(2) == "NONE");
+    console.setNetworkAddress("192.0.2.7");
+    assert(runtime.frame(0, e));
+    assert(text(0) == "192.0.2.7" && text(1).empty() && text(2) == "NONE");
+    console.setNetworkAddress("");
+    assert(console.networkAddress() == "-");
+}
+// prg32_read_mouse() (#180, ABI 1.16): counts are taken once, kept past a record's range, and a click between
+// two reads is seen.
+static void testReadMouse() {
+    constexpr uint32_t Results = TestLoadAddress + 0x900u;
+    constexpr uint32_t Record = Results + 0x20u;
+    Runtime runtime;
+    const auto load = [&] {
+        runTestCartridge(
+            runtime,
+            [](TestCode&) {},
+            [&](TestCode& c) {
+                c.call(180, {0u});
+                c.keepResult(Results);
+                c.call(180, {Record});
+                c.keepResult(Results + 4);
+            });
+    };
+    std::string e;
+    const auto read = [&](int dx, int dy, int wheel, uint8_t buttons) {
+        assert(runtime.frame(0, e));
+        const uint32_t movement = guestWord(runtime, Record), rest = guestWord(runtime, Record + 4);
+        return int16_t(movement) == dx && int16_t(movement >> 16) == dy && int8_t(rest) == wheel &&
+               uint8_t(rest >> 8) == buttons;
+    };
+    load();
+    // No mouse: a zeroed record and 0, whatever the host reports.
+    runtime.moveMouse(5, 5, 1);
+    runtime.setMouseButtons(Runtime::MouseLeft);
+    assert(!runtime.mouseUsed());
+    assert(read(0, 0, 0, 0) && guestWord(runtime, Results) == 0 && guestWord(runtime, Results + 4) == 0);
+    assert(runtime.mouseUsed());
+    // The probe with NULL takes nothing; the read takes everything.
+    runtime.setMousePresent(true);
+    runtime.moveMouse(5, -7, 2);
+    runtime.moveMouse(1, 0, -3);
+    assert(read(6, -7, -1, 0) && guestWord(runtime, Results) == 1 && guestWord(runtime, Results + 4) == 1);
+    assert(read(0, 0, 0, 0));
+    // More than an int16_t or int8_t holds arrives in parts, and the kept total has a limit.
+    runtime.moveMouse(40000, -40000, 200);
+    assert(read(32767, -32767, 127, 0));
+    assert(read(7233, -7233, 73, 0));
+    runtime.moveMouse(2000000, 0, 0);
+    for (int part = 0; part < 1000000 / 32767; ++part)
+        assert(read(32767, 0, 0, 0));
+    assert(read(1000000 % 32767, 0, 0, 0));
+    // A press and release between two reads is seen once; a held button stays.
+    runtime.setMouseButtons(Runtime::MouseLeft);
+    runtime.setMouseButtons(0);
+    assert(read(0, 0, 0, Runtime::MouseLeft));
+    assert(read(0, 0, 0, 0));
+    runtime.setMouseButtons(Runtime::MouseRight | Runtime::MouseForward);
+    assert(read(0, 0, 0, 0x12) && read(0, 0, 0, 0x12));
+    // Movement before a cartridge starts is dropped, and so is that of a mouse taken away.
+    runtime.moveMouse(9, 9, 9);
+    runtime.setMouseButtons(0);
+    load();
+    assert(!runtime.mouseUsed());
+    assert(read(0, 0, 0, 0));
+    runtime.moveMouse(9, 9, 9);
+    runtime.setMousePresent(false);
+    assert(read(0, 0, 0, 0));
+    runtime.setMousePresent(true);
+    assert(read(0, 0, 0, 0));
+}
 // The argument rules and request states of prg32_web.c (ABI 1.21).
 static void testConsoleServiceRules() {
     ConsoleService offline;
@@ -1383,6 +1602,9 @@ int main() {
     testSdCallsWithoutCard();
     testConsoleServiceRules();
     testConsoleCalls();
+    testSlotCalls();
+    testReadMouse();
+    testNetworkText();
     testTypedKeyModifiers();
     testRetiredBuzzerSilent();
     testDebugFormat();
