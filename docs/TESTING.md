@@ -2,6 +2,14 @@
 
 PRG32-QT uses layered validation.
 
+## ABI 1.19, microSD file calls (2026-12-13)
+
+The runtime installs the ABI 1.19 table of PRG32 `development` `fd24a41` (191 entries, hash `0x23d9dda4`, ABI 1.18
+`0x09996dc8` compatible), and `PRG32_SDK_REVISION` is `c234566`. The microSD calls #182 to #190 answer as a console
+without a card slot: `testSdCallsWithoutCard`. Core CTest 5 of 5 with the firmware audio engine ON and OFF, macOS app
+CTest 8 of 9 (multiplayer skipped), whole Store Accurate and Unlimited `catalog=38 passed=36 skipped_nonportable=2
+failed=0`. Details: [evidence/abi-1.19-sd-files-2026-12-13](evidence/abi-1.19-sd-files-2026-12-13/checks.md).
+
 ## `build-macos.sh` prefers Homebrew Qt (2026-12-11)
 
 On `main` at `32d0d05`, a plain `scripts/build-macos.sh` picked the Qt 6.8.3 kit in `~/Qt` and failed to link

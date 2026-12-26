@@ -19,7 +19,7 @@
 #include <vector>
 namespace prg32 {
 /**
- * Owns one cartridge execution session and installs all 182 entries of the PRG32 ABI 1.18 table.
+ * Owns one cartridge execution session and installs all 191 entries of the PRG32 ABI 1.19 table.
  * Entries whose features are not in ProvidedFeatures return a neutral value (see hostCallCore()).
  */
 class Runtime {
@@ -41,15 +41,15 @@ class Runtime {
         std::string game, player;
         uint32_t score;
     };
-    /** Hash of the installed table: PRG32_ABI_HASH of firmware ABI 1.18 (prg32_abi_hash.h). */
-    static constexpr uint32_t CurrentAbiHash = 0x09996dc8u;
+    /** Hash of the installed table: PRG32_ABI_HASH of firmware ABI 1.19 (prg32_abi_hash.h). */
+    static constexpr uint32_t CurrentAbiHash = 0x23d9dda4u;
     /**
-     * Hashes of earlier tables the firmware still accepts, in PRG32_ABI_COMPAT_HASH_0..13 order: 1.5
-     * (133 entries), 1.6, 1.6 and 1.7 as void records, 1.8 (0x71b93e23), then 1.9 to 1.17. Each is an
+     * Hashes of earlier tables the firmware still accepts, in PRG32_ABI_COMPAT_HASH_0..14 order: 1.5
+     * (133 entries), 1.6, 1.6 and 1.7 as void records, 1.8 (0x71b93e23), then 1.9 to 1.18. Each is an
      * unchanged prefix of this table, except that ABI 1.18 retired the buzzer slots #5, #7 and #8, which
      * now do nothing for every cartridge.
      */
-    static constexpr std::array<uint32_t, 14> CompatibleAbiHashes = {0x006427c2u,
+    static constexpr std::array<uint32_t, 15> CompatibleAbiHashes = {0x006427c2u,
                                                                      0x6be6e8d0u,
                                                                      0x260f6136u,
                                                                      0xb3845925u,
@@ -62,7 +62,8 @@ class Runtime {
                                                                      0xe9738f6cu,
                                                                      0x202d7587u,
                                                                      0x61cd4735u,
-                                                                     0xfe1f7da3u};
+                                                                     0xfe1f7da3u,
+                                                                     0x09996dc8u};
     static constexpr uint32_t HostBase = 0xf0000000u;
     /**
      * Instructions one guest call (init, update or draw) may retire before the runtime reports a hung
@@ -74,10 +75,10 @@ class Runtime {
     static constexpr uint64_t CallInstructionBudget = 100'000'000u;
     /** Budget for the cartridge's init call; the same hang detector as CallInstructionBudget. */
     static constexpr uint64_t InitInstructionBudget = 100'000'000u;
-    /** Entries in the installed ABI table: the count of prg32/abi/prg32_abi.json in firmware ABI 1.18. */
-    static constexpr uint32_t AbiFunctionCount = 182u;
+    /** Entries in the installed ABI table: the count of prg32/abi/prg32_abi.json in firmware ABI 1.19. */
+    static constexpr uint32_t AbiFunctionCount = 191u;
     /** Minor version of the installed ABI table. */
-    static constexpr uint16_t AbiMinorVersion = 18u;
+    static constexpr uint16_t AbiMinorVersion = 19u;
     /**
      * PRG32_ABI_FN_PRG32_DEBUG: prg32_debug(const char *format, ...), appended by ABI 1.17. It is a `core`
      * entry, so no feature bit announces it.
@@ -111,6 +112,18 @@ class Runtime {
      */
     static constexpr uint32_t FeatureAudioModInvertLoop = 1u << 22;
     /**
+     * PRG32_FEATURE_SD_FILES: the microSD file calls #182-#190 (ABI 1.19). The firmware announces it on every
+     * target, with or without a card slot; this host has no card, so every call answers as the firmware's
+     * build without a slot does (see SdCallFirst).
+     */
+    static constexpr uint32_t FeatureSdFiles = 1u << 23;
+    /** PRG32_ABI_FN_PRG32_SD_AVAILABLE, the first microSD call: prg32_sd_available() (ABI 1.19). */
+    static constexpr uint32_t SdCallFirst = 182u;
+    /** PRG32_ABI_FN_PRG32_SD_LIST, the last microSD call: prg32_sd_list(index, name, capacity). */
+    static constexpr uint32_t SdCallLast = 190u;
+    /** PRG32_SD_ERR_UNAVAILABLE (prg32.h): no card, or no card slot on this target. */
+    static constexpr int32_t SdErrorUnavailable = -1;
+    /**
      * The audio features of ABI 1.10-1.15. The firmware's own engine (FirmwareAudio, built with
      * PRG32QT_FIRMWARE_AUDIO) implements their calls #151-#178; without it they are not provided.
      */
@@ -119,15 +132,16 @@ class Runtime {
         FeatureAudioLongSamples | FeatureAudioModExtended | FeatureAudioMix | FeatureAudioHandles |
         FeatureAudioModInvertLoop;
     /**
-     * Features this host implements. prg32_read_mouse() #180 is installed so the table matches ABI 1.18,
+     * Features this host implements. prg32_read_mouse() #180 is installed so the table matches ABI 1.19,
      * but its feature bit is not set: no host mouse is mapped. The audio entries #151-#178 are provided
      * only with the firmware audio engine; otherwise a cartridge that requires them is refused at load.
      */
-    static constexpr uint32_t ProvidedFeatures =
-        FeatureAudio | FeatureMultiplayer | FeatureMetrics | FeatureAudioPlus | FeatureTilemap |
-        FeaturePlatformer | FeatureSprites | FeatureSaves | FeatureReadKey | FeatureSaveMinInterval
+    static constexpr uint32_t ProvidedFeatures = FeatureAudio | FeatureMultiplayer | FeatureMetrics |
+                                                 FeatureAudioPlus | FeatureTilemap | FeaturePlatformer |
+                                                 FeatureSprites | FeatureSaves | FeatureReadKey |
+                                                 FeatureSaveMinInterval | FeatureSdFiles
 #ifdef PRG32QT_FIRMWARE_AUDIO
-        | FirmwareEngineAudioFeatures
+                                                 | FirmwareEngineAudioFeatures
 #endif
         ;
     /** Typed keys that can wait for prg32_read_key(): PRG32_INPUT_KEY_QUEUE in the firmware. */

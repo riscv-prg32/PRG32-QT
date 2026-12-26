@@ -26,12 +26,12 @@ returning to normal frame execution.
 
 ### Synthetic ABI
 
-The runtime installs the PRG32 ABI 1.18 table in guest-visible memory and maps 182 ABI entries to synthetic
-host-call addresses. Current ABI hash `0x09996dc8` is accepted, and so are the compatible hashes of firmware
+The runtime installs the PRG32 ABI 1.19 table in guest-visible memory and maps 191 ABI entries to synthetic
+host-call addresses. Current ABI hash `0x23d9dda4` is accepted, and so are the compatible hashes of firmware
 `prg32_abi_hash.h`: `0x006427c2`, `0x6be6e8d0`, `0x260f6136`, `0xb3845925`, `0x71b93e23` (ABI 1.8), `0x37657de4`,
 `0x0c8e97ea`, `0xa54883e7`, `0x544d8242`, `0x22f1daae`, `0xe9738f6c`, `0x202d7587` (ABI 1.15), `0x61cd4735`
-(ABI 1.16), and `0xfe1f7da3` (ABI 1.17), each an unchanged prefix of the 1.18 table apart from the retired buzzer
-slots (`Runtime::abiHashCompatible()`).
+(ABI 1.16), `0xfe1f7da3` (ABI 1.17), and `0x09996dc8` (ABI 1.18), each an unchanged prefix of the 1.19 table apart
+from the retired buzzer slots (`Runtime::abiHashCompatible()`).
 
 ABI 1.18 retires the buzzer calls #5 (`prg32_buzzer_tone`), #7 (`prg32_buzzer_play_notes`) and #8
 (`prg32_buzzer_sample_u8`): the firmware keeps the three slots and points them at `prg32_abi_retired_silent`.
@@ -39,12 +39,19 @@ ABI 1.18 retires the buzzer calls #5 (`prg32_buzzer_tone`), #7 (`prg32_buzzer_pl
 without the firmware audio engine (`FirmwareAudio` still counts the calls as `obsolete_buzzer_calls`).
 
 The provided feature mask intentionally includes only implemented public PRG32 services: audio, multiplayer,
-metrics, extended audio, tile maps, platform helpers, sprites, saves, the save minimum interval, and read_key,
-and, with the firmware audio
+metrics, extended audio, tile maps, platform helpers, sprites, saves, the save minimum interval, read_key, and
+sd_files, and, with the firmware audio
 engine (`PRG32QT_FIRMWARE_AUDIO`, the default), the audio features of ABI 1.10 to 1.15. Wi-Fi and the
 keyboard/text-input screens keep safe unavailable/stub semantics and are not advertised. `prg32_read_mouse()` (#180)
-exists only so the table has the 1.18 layout; its feature is not advertised, so the loader refuses a cartridge that
+exists only so the table has the 1.19 layout; its feature is not advertised, so the loader refuses a cartridge that
 requires it.
+
+ABI 1.19 appends the microSD file calls #182 to #190 (`prg32_sd_available`, `_open`, `_read`, `_write`, `_seek`,
+`_close`, `_size`, `_delete`, `_list`; feature `sd_files`, bit 23). The firmware announces `sd_files` on every target
+and answers on a target without a card slot (ESP32-C6, QEMU) with no card: `prg32_sd_available()` returns 0 and every
+other call `PRG32_SD_ERR_UNAVAILABLE` (-1). This host has no card either and answers the same way
+(`Runtime::SdCallFirst` to `SdCallLast`): no file is opened and no guest memory is written, so a cartridge that keeps
+its data on the card falls back as it does on a console without one.
 
 ABI 1.17 appends `prg32_debug(const char *format, ...)` at index 181 (`Runtime::AbiDebugCall`), a `core` entry with
 no feature bit. `Runtime::debugCall()` reads the format at a0 and gives `formatDebugLine()` (`src/core/DebugFormat.*`)

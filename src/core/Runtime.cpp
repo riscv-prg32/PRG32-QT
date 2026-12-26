@@ -1735,11 +1735,29 @@ void Runtime::hostCallCore(uint32_t i) {
         // ABI #181 prg32_debug(const char *format, ...) (ABI 1.17, `core`): returns void.
         debugCall();
         break;
+    case 182:
+        // ABI #182 prg32_sd_available() (ABI 1.19, sd_files): 0, no card is mounted. Like the firmware's
+        // build without a card slot (ESP32-C6, QEMU), this host has no card.
+        ret(0);
+        break;
+    case 183:
+    case 184:
+    case 185:
+    case 186:
+    case 187:
+    case 188:
+    case 189:
+    case 190:
+        // ABI #183-#190 prg32_sd_open, _read, _write, _seek, _close, _size, _delete and _list: the firmware's
+        // build without a card slot returns PRG32_SD_ERR_UNAVAILABLE for every argument and touches no
+        // guest memory, so no file is opened and no name buffer is written.
+        ret(uint32_t(SdErrorUnavailable));
+        break;
     default:
         ret(uint32_t(-1));
         break;
     }
-    // All synthetic ABI #0-#181 operations consume deterministic local ESP32-C6 profile time.
+    // All synthetic ABI #0-#190 operations consume deterministic local ESP32-C6 profile time.
     cpu_.chargeAbi(i, timingArguments);
 }
 } // namespace prg32

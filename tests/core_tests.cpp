@@ -527,17 +527,19 @@ static void testFirmwareAudioExtendedCalls() {
     assert(guestWord(runtime, Results + 16) == 0xffffffffu);
 }
 #endif
-// ABI 1.18 table: the hashes of prg32_abi_hash.h, the provided features, and the input rules of Phase E.
-static void testAbi118Table() {
-    static_assert(Runtime::CurrentAbiHash == 0x09996dc8u);
-    static_assert(Runtime::AbiFunctionCount == 182u);
-    static_assert(Runtime::AbiMinorVersion == 18u);
+// ABI 1.19 table: the hashes of prg32_abi_hash.h, the provided features, and the input rules of Phase E.
+static void testAbi119Table() {
+    static_assert(Runtime::CurrentAbiHash == 0x23d9dda4u);
+    static_assert(Runtime::AbiFunctionCount == 191u);
+    static_assert(Runtime::AbiMinorVersion == 19u);
     static_assert(Runtime::AbiDebugCall == 181u);
     static_assert((Runtime::ProvidedFeatures & Runtime::FeatureSaves) == (1u << 9));
     // PRG32_FEATURE_SAVE_MIN_INTERVAL: a feature bit without a table entry of its own.
     static_assert((Runtime::ProvidedFeatures & Runtime::FeatureSaveMinInterval) == (1u << 21));
     static_assert(SaveErrorBusy == -8);
     static_assert((Runtime::ProvidedFeatures & Runtime::FeatureReadKey) == (1u << 19));
+    // sd_files (bit 23): announced on every firmware target, with or without a card slot.
+    static_assert((Runtime::ProvidedFeatures & Runtime::FeatureSdFiles) == (1u << 23));
     // read_mouse (bit 20) is not provided. audio_pcm16 (bit 10) to audio_handles (bit 18) are provided
     // exactly when the firmware audio engine performs ABI #151-#178.
     constexpr uint32_t ReadMouse = 1u << 20;
@@ -565,7 +567,8 @@ static void testAbi118Table() {
                                 0x202d7587u,
                                 0x61cd4735u,
                                 0xfe1f7da3u,
-                                0x09996dc8u})
+                                0x09996dc8u,
+                                0x23d9dda4u})
         assert(Runtime::abiHashCompatible(hash));
     assert(!Runtime::abiHashCompatible(0));
     constexpr uint32_t Left = 1u << 0, Right = 1u << 1, Up = 1u << 2, Down = 1u << 3, A = 1u << 4;
@@ -677,6 +680,51 @@ static void testRetiredBuzzerSilent() {
     std::string e;
     assert(runtime.frame(0, e));
     assert(sink.requests == 0);
+}
+// ABI 1.19 microSD calls #182-#190 on a host with no card: prg32_sd_available() is 0 and every other call
+// returns PRG32_SD_ERR_UNAVAILABLE (-1), as the firmware's build without a card slot does, and the name
+// buffer given to prg32_sd_list() is left as it was.
+static void testSdCallsWithoutCard() {
+    constexpr uint32_t Name = TestLoadAddress + 0x900u;    // "a.txt" for open, size and delete
+    constexpr uint32_t Buffer = TestLoadAddress + 0x980u;  // read, write and list buffer
+    constexpr uint32_t Results = TestLoadAddress + 0xa00u; // one word per call, #182 first
+    constexpr uint32_t Untouched = 0x5a5a5a5au;            // list must not overwrite this
+    constexpr uint32_t BufferBytes = 32u;
+    constexpr uint32_t ModeRead = 0u;
+    constexpr uint32_t FirstHandle = 0u;
+    Runtime runtime;
+    runTestCartridge(
+        runtime,
+        [&](TestCode& c) {
+            c.li(TestCode::A0, Untouched);
+            c.keepResult(Buffer);
+        },
+        [&](TestCode& c) {
+            c.call(182, {});
+            c.keepResult(Results + 0);
+            c.call(183, {Name, ModeRead});
+            c.keepResult(Results + 4);
+            c.call(184, {FirstHandle, Buffer, BufferBytes});
+            c.keepResult(Results + 8);
+            c.call(185, {FirstHandle, Buffer, BufferBytes});
+            c.keepResult(Results + 12);
+            c.call(186, {FirstHandle, 0u});
+            c.keepResult(Results + 16);
+            c.call(187, {FirstHandle});
+            c.keepResult(Results + 20);
+            c.call(188, {Name});
+            c.keepResult(Results + 24);
+            c.call(189, {Name});
+            c.keepResult(Results + 28);
+            c.call(190, {0u, Buffer, BufferBytes});
+            c.keepResult(Results + 32);
+        });
+    std::string e;
+    assert(runtime.frame(0, e));
+    assert(guestWord(runtime, Results + 0) == 0u);
+    for (uint32_t call = 1; call <= Runtime::SdCallLast - Runtime::SdCallFirst; ++call)
+        assert(guestWord(runtime, Results + call * 4) == uint32_t(Runtime::SdErrorUnavailable));
+    assert(guestWord(runtime, Buffer) == Untouched);
 }
 static void testDebugFormat() {
     {
@@ -1141,7 +1189,8 @@ int main() {
     testAbi18Calls();
     testAnalogStick();
     testAbiHashZeroRefused();
-    testAbi118Table();
+    testAbi119Table();
+    testSdCallsWithoutCard();
     testRetiredBuzzerSilent();
     testDebugFormat();
     testReadKey();
@@ -1181,8 +1230,8 @@ int main() {
     static_assert(prg32qt::input::D == 256);
     static_assert(prg32qt::input::L == 512);
     static_assert(prg32qt::input::R == 1024);
-    static_assert(Runtime::AbiFunctionCount == 182);
-    static_assert(Runtime::AbiMinorVersion == 18);
+    static_assert(Runtime::AbiFunctionCount == 191);
+    static_assert(Runtime::AbiMinorVersion == 19);
     static_assert((Runtime::ProvidedFeatures & Runtime::FeatureMultiplayer) != 0);
     static_assert(sizeof(MultiplayerPeer) == 24);
     InputState input;
