@@ -16,6 +16,9 @@
 #include <vector>
 
 namespace {
+// Not local to main(): a lambda's default argument may not use a local constant.
+constexpr auto Mouse = QInputDevice::DeviceType::Mouse;
+constexpr auto Touch = QInputDevice::DeviceType::TouchScreen;
 struct Movement {
     int dx, dy, wheel;
     bool operator==(const Movement&) const = default;
@@ -42,8 +45,6 @@ const QPointingDevice& device(QInputDevice::DeviceType type) {
 
 int main(int argc, char** argv) {
     QGuiApplication application(argc, argv);
-    constexpr auto Mouse = QInputDevice::DeviceType::Mouse;
-    constexpr auto Touch = QInputDevice::DeviceType::TouchScreen;
     FrameItem item;
     // Twice the game's size with black bars above and below: the picture starts at y = 100.
     item.setSize(QSizeF(640, 600));
