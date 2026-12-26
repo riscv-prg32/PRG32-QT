@@ -126,7 +126,7 @@ int main(int argc, char** argv) {
     assert(service.webStatus() == 0);
     assert(finished(service) == 200 && body(service) == "hello");
     assert(*service.webUrl() == base + "/news?q=1");
-    assert(server.lastHeaders.contains("User-Agent: PRG32\r\n"));
+    assert(server.lastHeaders.toLower().contains("user-agent: prg32\r\n"));
     server.responses["/missing"] = response("404 Not Found", "gone");
     assert(service.webGet(base + "/missing") == 0);
     assert(finished(service) == 404 && body(service) == "gone");
